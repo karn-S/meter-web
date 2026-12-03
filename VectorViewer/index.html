@@ -268,7 +268,7 @@
     </div>
 
     <div class="footer-note">
-      <b>หมายเหตุ:</b> U1 = Vry, U3 = Vby (Y/U2 เป็นจุดอ้างอิงร่วม) · มุมที่มิเตอร์รายงานแปลงเป็นมุม CCW ด้วย <code>(360 − ค่ารายงาน) mod 360</code> ; ∠U1 = (360 − AngleU1U2) (360 → 0°), ∠U3 = ∠U1 + (360 − AngleU1U3), ∠Ir = ∠U1 + (360 − Angle_L1), ∠Ib = ∠U3 + (360 − Angle_L3)<br>
+      <b>หมายเหตุ:</b> U1 = Vry, U3 = Vby (Y/U2 เป็นจุดอ้างอิงร่วม) · มิเตอร์รายงานมุมตามเข็ม (ล้าหลัง) แปลงเป็นมุม CCW (ทวนเข็ม) ด้วย <code>(360 − ค่ารายงาน) mod 360</code> ; ∠U1 = (360 − AngleU1U2) (360 → 0°), ∠U3 = ∠U1 + (360 − AngleU1U3), ∠Ir = ∠U1 + (360 − Angle_L1), ∠Ib = ∠U3 + (360 − Angle_L3)<br>
       <code>P_role = V_avg·I_avg·cos θ</code>, <code>Q_role = V_avg·I_avg·sin θ</code> (θ = มุมที่ I ล้าหลัง V) โดยค่าเริ่มต้น θ มาจาก <code>acos(PF*_avg)</code> + ควอดแรนต์ของ <code>Angle_L*</code> (เท่ากับสูตร <code>P_old</code>/<code>Q_old</code> ของ notebook), <code>P = P_R + P_B</code>, <code>Q = Q_R + Q_B</code> คูณ K/1000 → kW / kVAR ; เป็นค่าประมาณจากข้อมูลเฉลี่ย 15 นาที ไม่ใช่ค่าพลังงานที่ใช้คิดเงิน ต้องยืนยันหน้างาน (ตรวจสาย VT/CT จริง) ก่อนนำไปใช้
     </div>
   </div>
