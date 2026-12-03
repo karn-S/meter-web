@@ -15,7 +15,7 @@
     iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
     preset: 'orig', cfg: clone(E.PRESETS.orig),
     corr: E.sanitizeCorr(),
-    vfull: 125, ifull: 5, dayRanges: [], idx: 0, meter: '',
+    vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
   };
 
   // ============================================================ ข้อความสถานะ
@@ -66,15 +66,15 @@
       $('meterSel').innerHTML = ds.meters.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
       $('meterSel').value = ds.meter;
     }
-    // สเกลวงนอกของ vector diagram
-    let vmax = 0, imax = 0;
-    for (let i = 0; i < ds.n; i++) {
-      vmax = Math.max(vmax, ds.v1[i], ds.v3[i]);
-      imax = Math.max(imax, ds.i1avg[i], ds.i3avg[i], ds.i1inst[i], ds.i3inst[i]);
-    }
-    S.vfull = E.niceCeiling(vmax); S.ifull = E.niceCeiling(imax);
-    document.querySelectorAll('.vfull').forEach(e => { e.textContent = S.vfull; });
-    document.querySelectorAll('.ifull').forEach(e => { e.textContent = S.ifull; });
+    // สเกลวงนอกของ vector diagram : แรงดัน = ค่าสูงสุดปัดขึ้นเป็นเลขกลม ; กระแส = เปอร์เซ็นไทล์ที่ 95 ปัดเป็นเลขกลม (ปรับเองได้)
+    let vmax = 0;
+    for (let i = 0; i < ds.n; i++) vmax = Math.max(vmax, ds.v1[i], ds.v3[i]);
+    S.vfull = E.niceCeiling(vmax);
+    S.ifullAuto = E.autoCurrentScale(ds, 0.95);
+    if (!S.keepIScale) S.ifull = S.ifullAuto;
+    S.keepIScale = false;
+    $('iScale').value = S.ifull;
+    updateScaleLabels();
 
     // ช่วงของแต่ละวัน
     S.dayRanges = ds.dayKeys.map(k => ({ key: k, start: -1, end: -1 }));
@@ -290,6 +290,12 @@
     S.K = v; S.kSource = 'ผู้ใช้กำหนด'; $('kNote').textContent = S.kSource;
     refreshPower();
   });
+  $('iScale').addEventListener('input', () => {
+    const v = parseFloat($('iScale').value);
+    if (!(v > 0)) return;
+    S.ifull = v; updateScaleLabels(); if (S.ds) render(S.idx);
+  });
+  $('iScaleAuto').addEventListener('click', () => { S.ifull = S.ifullAuto; $('iScale').value = S.ifull; updateScaleLabels(); if (S.ds) render(S.idx); });
   $('iMode').addEventListener('change', () => { S.iMode = $('iMode').value; refreshSources(); });
   $('estMode').addEventListener('change', () => { if (!S.ds) return; S.est = $('estMode').value; E.prepare(S.ds, S.est); S.est = S.ds.est; $('estMode').value = S.est; refreshSources(); });
   $('meterSel').addEventListener('change', () => { S.meter = $('meterSel').value; loadDataset(); });
@@ -308,7 +314,7 @@
   }
   $('saveCfgBtn').addEventListener('click', () => {
     download('vectorviewer_settings.json', JSON.stringify({
-      app: 'VectorViewer', version: 1, K: S.K, iMode: S.iMode, est: S.est, preset: S.preset, cfg: S.cfg, corr: S.corr,
+      app: 'VectorViewer', version: 1, K: S.K, iMode: S.iMode, est: S.est, iScale: S.ifull, preset: S.preset, cfg: S.cfg, corr: S.corr,
     }, null, 2), 'application/json');
   });
   $('loadCfgBtn').addEventListener('click', () => $('cfgFile').click());
@@ -318,6 +324,7 @@
       const j = JSON.parse(await f.text());
       if (j.app !== 'VectorViewer') throw new Error('ไม่ใช่ไฟล์ตั้งค่าของ VectorViewer');
       if (j.K > 0) { S.K = +j.K; $('kInput').value = S.K; S.kSource = 'จากไฟล์ตั้งค่า'; $('kNote').textContent = S.kSource; }
+      if (j.iScale > 0) { S.ifull = +j.iScale; $('iScale').value = S.ifull; updateScaleLabels(); }
       if (j.iMode === 'avg' || j.iMode === 'inst') { S.iMode = j.iMode; $('iMode').value = j.iMode; }
       if ((j.est === 'pfavg' || j.est === 'angle') && S.ds) { E.prepare(S.ds, j.est); S.est = S.ds.est; $('estMode').value = S.est; }
       const okCfg = j.cfg && ['vR', 'vB', 'iR', 'iB'].every(k => j.cfg[k] && ['V1', 'V3', 'I1', 'I3'].includes(j.cfg[k].src) && isFinite(+j.cfg[k].off));
@@ -332,6 +339,11 @@
   // ============================================================ vector diagram
   const slider = $('slider'), idxLabel = $('idxLabel'), timeLabel = $('timeLabel'), daySelect = $('daySelect');
   const CX = 180, CY = 180, R_OUT = 130;
+  function updateScaleLabels() {
+    document.querySelectorAll('.vfull').forEach(e => { e.textContent = S.vfull; });
+    document.querySelectorAll('.ifull').forEach(e => { e.textContent = S.ifull; });
+  }
+  const IMAX_DRAW = 1.3;                      // ลูกศร I ยาวสุด = 1.3 เท่าของวงนอก (กันล้นภาพ)
   function polar(mag, ang, scale) { const r = ang * Math.PI / 180; return [CX + mag * scale * Math.cos(r), CY - mag * scale * Math.sin(r)]; }
   function arrow(x2, y2, color, width, dash) {
     if (Math.hypot(x2 - CX, y2 - CY) < 0.5) return '';
@@ -344,6 +356,10 @@
   function gridSvg() {
     let g = '';
     [1, 2 / 3, 1 / 3].forEach(f => { g += `<circle cx="${CX}" cy="${CY}" r="${R_OUT * f}" fill="none" stroke="#1c2733"/>`; });
+    [1 / 3, 2 / 3, 1].forEach(f => {                      // ป้ายค่าแต่ละขีด: กระแส (เขียว) / แรงดัน (ขาว) ตามแกน 270°
+      const r = R_OUT * f, fx = v => (Math.round(v * 100) / 100).toString();
+      g += `<text x="${CX + 4}" y="${CY + r - 2}" font-size="8" fill="#7ee787">${fx(S.ifull * f)} A</text><text x="${CX - 4}" y="${CY + r - 2}" font-size="8" fill="#9aa7b4" text-anchor="end">${fx(S.vfull * f)} V</text>`;
+    });
     for (let a = 0; a < 360; a += 30) {
       const [x, y] = polar(138, a, 1), [tx, ty] = polar(148, a, 1);
       g += `<line x1="${CX}" y1="${CY}" x2="${x}" y2="${y}" stroke="#182028"/>` +
@@ -362,8 +378,9 @@
     s += arrow(CX + vx * VS, CY - vy * VS, 'var(--vrb-color)', 1.6, true);
     s += arrow(a1x, a1y, 'var(--v-color)', 3);
     s += arrow(a3x, a3y, 'var(--v3-color)', 3);
-    let p = polar(i1m, i1a, IS); s += arrow(p[0], p[1], 'var(--i-color)', 2.5);
-    p = polar(i3m, i3a, IS);     s += arrow(p[0], p[1], 'var(--i3-color)', 2.5);
+    const cap = m => Math.min(m, S.ifull * IMAX_DRAW);
+    let p = polar(cap(i1m), i1a, IS); s += arrow(p[0], p[1], 'var(--i-color)', 2.5);
+    p = polar(cap(i3m), i3a, IS);     s += arrow(p[0], p[1], 'var(--i3-color)', 2.5);
     el.innerHTML = s;
   }
   function pfCell(label, val) {

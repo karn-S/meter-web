@@ -135,6 +135,13 @@
           <option value="16">4 ชั่วโมง</option><option value="96">1 วัน</option>
         </select>
       </div>
+      <div class="field">
+        <label>สเกลกระแส วงนอก (A)</label>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <input type="number" id="iScale" value="3" min="0" step="any">
+          <button id="iScaleAuto" class="small" title="ตั้งตามเปอร์เซ็นไทล์ที่ 95 ของกระแส ปัดเป็นเลขกลม">อัตโนมัติ</button>
+        </div>
+      </div>
       <div class="field"><label>หมุนกรอบอ้างอิง (deg)</label><input type="number" id="globalRotate" value="0" step="15"></div>
       <div class="timelabel" id="timeLabel">--</div>
     </div>
@@ -150,7 +157,7 @@
           <span><i class="dot" style="background:var(--i3-color)"></i>Ib (I3)</span>
           <span><i class="dot" style="background:var(--vrb-color)"></i>Vrb = V1 − V3</span>
         </div>
-        <div class="scalenote">สเกล: วงนอก = <span class="vfull"></span> V, <span class="ifull"></span> A (แยกสเกลแรงดัน/กระแส)</div>
+        <div class="scalenote">สเกล: วงนอก = <span class="vfull"></span> V, <span class="ifull"></span> A (แยกสเกลแรงดัน/กระแส ; ป้ายบนวงกลมบอกค่าแต่ละขีด ; ลูกศร I ที่ยาวเกิน 1.3 เท่าของวงนอกจะถูกตัดความยาว)</div>
         <div class="readout" id="readoutOrig"></div>
       </div>
 

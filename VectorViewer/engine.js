@@ -494,6 +494,31 @@
     return Math.pow(10, e + 1);
   }
 
+  // ปัดเป็นเลขกลมที่ "ใกล้ที่สุด" (ต่างจาก niceCeiling ที่ปัดขึ้น) : 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 × 10^n
+  function niceRound(x) {
+    if (!isFinite(x) || x <= 0) return 1;
+    const e = Math.floor(Math.log10(x));
+    let best = 1, bd = Infinity;
+    for (const k of [e - 1, e, e + 1]) for (const st of [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
+      const v = st * Math.pow(10, k), dist = Math.abs(Math.log(v / x));
+      if (dist < bd) { bd = dist; best = v; }
+    }
+    return Math.round(best * 1e10) / 1e10;
+  }
+  // เปอร์เซ็นไทล์ (q 0–1, ประมาณแบบ nearest-rank) ของ array ตัวเลข
+  function percentile(arr, q) {
+    const a = Array.from(arr).filter(isFinite).sort((x, y) => x - y);
+    if (!a.length) return NaN;
+    return a[Math.min(a.length - 1, Math.max(0, Math.ceil(q * a.length) - 1))];
+  }
+  // สเกลวงนอกของกระแส (A) ค่าเริ่มต้น : เปอร์เซ็นไทล์ที่ q ของ max(Ir, Ib) ทั้งโหมดเฉลี่ยและขณะวัด ปัดเป็นเลขกลม
+  // (ไม่ใช้ค่าสูงสุดของไฟล์ เพราะกระแสพุ่งไม่กี่แถวจะทำให้ลูกศรส่วนใหญ่สั้นจนดูยาก)
+  function autoCurrentScale(ds, q) {
+    const m = new Float64Array(ds.n);
+    for (let i = 0; i < ds.n; i++) m[i] = Math.max(ds.i1avg[i], ds.i3avg[i], ds.i1inst[i], ds.i3inst[i]);
+    return niceRound(percentile(m, q == null ? 0.95 : q));
+  }
+
   // รวม config ที่บันทึกไว้ (JSON) กับค่าเริ่มต้นอย่างปลอดภัย
   function sanitizeCorr(c) {
     const o = Object.assign({}, DEFAULT_CORR);
@@ -514,6 +539,6 @@
     mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, detectK,
     classify, healthyStats, fixMask, fixVoltage, recordedSources, correctedSources,
     computeRole, computeRecord, aggregate, netKwh, netKvarh, runs,
-    toCsv, intervalCsv, summaryCsv, niceCeiling, sanitizeCorr,
+    toCsv, intervalCsv, summaryCsv, niceCeiling, niceRound, percentile, autoCurrentScale, sanitizeCorr,
   };
 });
