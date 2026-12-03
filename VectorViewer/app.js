@@ -575,7 +575,7 @@
         `P = V·I·cos(lag), Q = V·I·sin(lag) ต่อ element แล้วรวม (K = ${S.K}) : <b>P ${n(old.P_tot, 1)} → ${n(nu.P_tot, 1)} kW</b>, <b>Q ${n(old.Q_tot, 1)} → ${n(nu.Q_tot, 1)} kVAR</b> ; ค่ารายช่วง 15 นาที × ${n(ds.intervalMin / 60, 2)} ชม. = kWh / kVARh ที่รวมในตารางสรุป`));
     }
     // ช่องที่ 6: สรุปสมมติฐาน
-    out.push(`<div class="exstep"><h3>สมมติฐานที่ใช้</h3><p style="margin-top:0">• ระบบแรงดันสมดุล: |Vry| = |Vby| = |Vrb| (หรือใช้ V เฉลี่ยของช่วงปกติ — เลือกในส่วนตั้งค่า)<br>• ลำดับเฟส R-Y-B: Vby นำ Vry <b>${phi}°</b> (ปรับได้)<br>• กระแสและมุมกระแสที่มิเตอร์วัดถูกต้อง (CT ไม่ได้รับผลจากสาย VT)<br>• แถวนี้ถูกจัดเป็น Y-open เพราะ ∠U1–U3 = ${n(E.norm360(d.v3a - d.v1a))}° ใกล้ ${S.corr.yCenter}° (±${S.corr.tolY}°)<br><br><b>ข้อจำกัด:</b> เป็นค่าประมาณ ต้องยืนยันหน้างานว่าสาย VT เฟส Y ขาดจริง</p></div>`);
+    out.push(`<div class="exstep"><h3>สมมติฐานที่ใช้</h3><p style="margin-top:0">• ระบบแรงดันสมดุล: |Vry| = |Vby| = |Vrb| (หรือใช้ V เฉลี่ยของช่วงปกติ — เลือกในส่วนตั้งค่า)<br>• ลำดับเฟส R-Y-B: Vby นำ Vry <b>${phi}°</b> (ปรับได้)<br>• กระแสและมุมกระแสที่มิเตอร์วัดถูกต้อง (CT ไม่ได้รับผลจากสาย VT)<br>• แถวนี้ถูกจัดเป็น Y-open เพราะ ∠U1–U3 = ${n(E.norm360(d.v3a - d.v1a))}° ใกล้ ${S.corr.yCenter}° (±${S.corr.tolY}°)<br><br><b>เทียบกับแผง "1.2 หลังแก้ไข":</b> ถ้าติ๊ก "ตรึง V(role R) ที่ 0°" แผงนั้นหมุนภาพทั้งหมด −${n(f.v1a)}° → Vry ${n(f.v1a)}° → 0°, Vby ${n(f.v3a)}° → ${n(E.norm360(f.v3a - f.v1a))}°, Ir ${n(d.i1d)}° → ${n(E.norm360(d.i1d - f.v1a))}°, Ib ${n(d.i3d)}° → ${n(E.norm360(d.i3d - f.v1a))}° (ทิศกระแสในแผงนั้นตามมุมที่วัด) ; ไม่ติ๊กจะเห็นมุมเดียวกับภาพในการ์ดนี้<br><br><b>ข้อจำกัด:</b> เป็นค่าประมาณ ต้องยืนยันหน้างานว่าสาย VT เฟส Y ขาดจริง</p></div>`);
     grid.innerHTML = out.join('');
   }
 
@@ -654,7 +654,7 @@
     const sgn = v => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
     let head1 = `<tr><th class="l" rowspan="2">${gran === 'month' ? 'เดือน' : 'วัน'}</th><th rowspan="2">แถว</th><th rowspan="2">แก้แรงดัน</th>`;
     const grp = label => {
-      const sub = split ? ['kWh+', 'kWh−', 'kWh สุทธิ', 'kVARh+', 'kVARh−', 'kVARh สุทธิ', 'kW สูงสุด'] : ['kWh สุทธิ', 'kVARh สุทธิ', 'kW สูงสุด'];
+      const sub = split ? ['kWh+', 'kWh−', 'kWh สุทธิ', 'kVARh+', 'kVARh−', 'kVARh สุทธิ', 'kW สูงสุด', 'kVAR สูงสุด'] : ['kWh สุทธิ', 'kVARh สุทธิ', 'kW สูงสุด', 'kVAR สูงสุด'];
       head1 += `<th class="grp" colspan="${sub.length}">${label}</th>`;
       return sub;
     };
@@ -662,8 +662,8 @@
     head1 += `<th class="grp" colspan="3">ผลต่าง (หลัง − เดิม)</th></tr>`;
     let head2 = '<tr>' + subRec.concat(subCor, ['Δ kWh', 'Δ kVARh', 'Δ kWh %']).map(s => `<th>${s}</th>`).join('') + '</tr>';
     const scen = s => split
-      ? [s.kwhPos, s.kwhNeg, E.netKwh(s), s.kvarhPos, s.kvarhNeg, E.netKvarh(s), s.pmax]
-      : [E.netKwh(s), E.netKvarh(s), s.pmax];
+      ? [s.kwhPos, s.kwhNeg, E.netKwh(s), s.kvarhPos, s.kvarhNeg, E.netKvarh(s), s.pmax, s.qmax]
+      : [E.netKwh(s), E.netKvarh(s), s.pmax, s.qmax];
     const row = (a, cls) => {
       const dk = E.netKwh(a.cor) - E.netKwh(a.rec), dq = E.netKvarh(a.cor) - E.netKvarh(a.rec);
       const pct = Math.abs(E.netKwh(a.rec)) > 1e-9 ? dk / Math.abs(E.netKwh(a.rec)) * 100 : NaN;

@@ -473,12 +473,12 @@
   }
   function summaryCsv(agg, gran) {
     const header = [gran === 'month' ? 'month' : 'day', 'rows', 'rows_fixed',
-      'kWh_import_rec', 'kWh_export_rec', 'kWh_net_rec', 'kVARh_pos_rec', 'kVARh_neg_rec', 'kVARh_net_rec', 'kW_max_rec',
-      'kWh_import_new', 'kWh_export_new', 'kWh_net_new', 'kVARh_pos_new', 'kVARh_neg_new', 'kVARh_net_new', 'kW_max_new',
+      'kWh_import_rec', 'kWh_export_rec', 'kWh_net_rec', 'kVARh_pos_rec', 'kVARh_neg_rec', 'kVARh_net_rec', 'kW_max_rec', 'kVAR_max_rec',
+      'kWh_import_new', 'kWh_export_new', 'kWh_net_new', 'kVARh_pos_new', 'kVARh_neg_new', 'kVARh_net_new', 'kW_max_new', 'kVAR_max_new',
       'kWh_net_diff', 'kVARh_net_diff'];
     const line = a => [a.key, a.n, a.nFixed,
-      a.rec.kwhPos, a.rec.kwhNeg, netKwh(a.rec), a.rec.kvarhPos, a.rec.kvarhNeg, netKvarh(a.rec), a.rec.pmax,
-      a.cor.kwhPos, a.cor.kwhNeg, netKwh(a.cor), a.cor.kvarhPos, a.cor.kvarhNeg, netKvarh(a.cor), a.cor.pmax,
+      a.rec.kwhPos, a.rec.kwhNeg, netKwh(a.rec), a.rec.kvarhPos, a.rec.kvarhNeg, netKvarh(a.rec), a.rec.pmax, a.rec.qmax,
+      a.cor.kwhPos, a.cor.kwhNeg, netKwh(a.cor), a.cor.kvarhPos, a.cor.kvarhNeg, netKvarh(a.cor), a.cor.pmax, a.cor.qmax,
       netKwh(a.cor) - netKwh(a.rec), netKvarh(a.cor) - netKvarh(a.rec)];
     return toCsv(header, agg.rows.concat([agg.total]).map(line));
   }
