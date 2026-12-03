@@ -1,0 +1,652 @@
+/* app.js — ส่วนติดต่อผู้ใช้ของ VectorViewer (ใช้ engine.js + xlsx-reader.js) */
+(function () {
+  'use strict';
+  const E = VectorEngine, X = XlsxReader;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const fmt = (v, d = 1) => (isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '-');
+  const norm360 = E.norm360;
+  const CLASS_KEY = ['ok', 'yopen', 'other', 'outage'];
+
+  const S = {
+    raw: null, ds: null, cls: null, mask: null, healthy: null,
+    rec: null, cor0: null, recP: null, corP: null,
+    iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
+    preset: 'orig', cfg: clone(E.PRESETS.orig),
+    corr: E.sanitizeCorr(),
+    vfull: 125, ifull: 5, dayRanges: [], idx: 0, meter: '',
+  };
+
+  // ============================================================ ข้อความสถานะ
+  function setMsg(text, kind) {
+    const m = $('msg');
+    if (!text) { m.hidden = true; return; }
+    m.hidden = false; m.textContent = text; m.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  // ============================================================ นำเข้าไฟล์
+  async function handleFile(file) {
+    setMsg('กำลังอ่าน ' + file.name + ' ...');
+    await new Promise(r => setTimeout(r, 20));
+    try {
+      let rows, formulas = {};
+      if (/\.xlsx$/i.test(file.name)) {
+        const r = await X.readXlsx(await file.arrayBuffer());
+        rows = r.rows; formulas = r.formulas;
+      } else if (/\.(csv|txt)$/i.test(file.name)) {
+        rows = X.parseCsv(await file.text());
+      } else {
+        throw new Error('รองรับเฉพาะไฟล์ .xlsx และ .csv');
+      }
+      const hi = E.findHeaderRow(rows);
+      if (hi < 0 || !rows.length) throw new Error('ไม่พบหัวตารางในไฟล์');
+      S.raw = { header: rows[hi], rows: rows.slice(hi + 1), formulas, name: file.name };
+      S.meter = '';
+      const kd = E.detectK(formulas);
+      if (kd.K) { S.K = kd.K; S.kSource = 'อ่านจากสูตรในไฟล์ (P1_old)' + (kd.warn ? ' — ' + kd.warn : ''); }
+      else { S.kSource = 'ไม่พบ K ในไฟล์ — ใช้ค่าที่กรอกไว้ (ค่าเริ่มต้น 1000)'; }
+      $('kInput').value = S.K; $('kNote').textContent = S.kSource;
+      loadDataset();
+      setMsg('นำเข้าสำเร็จ: ' + file.name + ' (' + S.ds.n.toLocaleString() + ' แถว)', 'ok');
+    } catch (e) {
+      console.error(e);
+      setMsg('นำเข้าไม่สำเร็จ: ' + e.message + (e.header ? '\nคอลัมน์ที่พบในไฟล์: ' + e.header.join(', ') : ''), 'error');
+    }
+  }
+
+  function loadDataset() {
+    S.ds = E.buildDataset(S.raw.header, S.raw.rows, { meter: S.meter, est: S.est });
+    const ds = S.ds;
+    S.meter = ds.meter; S.est = ds.est;
+    $('estMode').value = ds.est; $('estMode').querySelector('option[value=pfavg]').disabled = !ds.hasPFavg;
+    // เลือกมิเตอร์ (เมื่อไฟล์มีหลายตัว)
+    $('meterField').hidden = ds.meters.length < 2;
+    if (ds.meters.length > 1) {
+      $('meterSel').innerHTML = ds.meters.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+      $('meterSel').value = ds.meter;
+    }
+    // สเกลวงนอกของ vector diagram
+    let vmax = 0, imax = 0;
+    for (let i = 0; i < ds.n; i++) {
+      vmax = Math.max(vmax, ds.v1[i], ds.v3[i]);
+      imax = Math.max(imax, ds.i1avg[i], ds.i3avg[i], ds.i1inst[i], ds.i3inst[i]);
+    }
+    S.vfull = E.niceCeiling(vmax); S.ifull = E.niceCeiling(imax);
+    document.querySelectorAll('.vfull').forEach(e => { e.textContent = S.vfull; });
+    document.querySelectorAll('.ifull').forEach(e => { e.textContent = S.ifull; });
+
+    // ช่วงของแต่ละวัน
+    S.dayRanges = ds.dayKeys.map(k => ({ key: k, start: -1, end: -1 }));
+    const byKey = new Map(S.dayRanges.map(r => [r.key, r]));
+    for (let i = 0; i < ds.n; i++) { const r = byKey.get(ds.dayKey[i]); if (r.start < 0) r.start = i; r.end = i; }
+
+    $('slider').max = ds.n - 1; $('idxMax').textContent = ds.n - 1;
+    $('daySlider').max = ds.dayKeys.length - 1; $('dayIdxMax').textContent = ds.dayKeys.length - 1; $('daySlider').value = 0;
+    for (const id of ['daySelect', 'statFrom', 'statTo']) {
+      $(id).innerHTML = ds.dayKeys.map(k => `<option value="${k}">${k}</option>`).join('');
+    }
+    $('statFrom').value = ds.dayKeys[0]; $('statTo').value = ds.dayKeys[ds.dayKeys.length - 1];
+    $('manFrom').value = E.fmtMin(ds.tmin[0]).replace(' ', 'T');
+    $('manTo').value = E.fmtMin(ds.tmin[ds.n - 1]).replace(' ', 'T');
+    S.idx = Math.min(S.idx, ds.n - 1);
+    $('slider').value = S.idx;
+
+    $('emptyState').hidden = true; $('app').hidden = false;
+    renderMapping();
+    refreshSources();
+  }
+
+  // ============================================================ ลำดับการคำนวณ  sources -> correction -> power -> UI
+  function stageSources() { S.rec = E.recordedSources(S.ds, S.iMode); }
+  function stageCorrection() {
+    S.cls = E.classify(S.ds, S.corr);
+    S.healthy = E.healthyStats(S.ds, S.cls);
+    S.mask = E.fixMask(S.ds, S.cls, S.corr);
+    S.cor0 = E.correctedSources(S.rec, S.mask, S.corr, S.healthy);
+  }
+  function stagePower() {
+    const comb = S.K / 1000;
+    S.recP = S.rec.map(d => E.computeRecord(d, E.PRESETS.orig, comb));
+    S.corP = S.cor0.map(d => E.computeRecord(d, S.cfg, comb));
+  }
+  function refreshSources() { if (!S.ds) return; stageSources(); stageCorrection(); stagePower(); renderAll(); }
+  function refreshCorrection() { if (!S.ds) return; stageCorrection(); stagePower(); renderAll(); }
+  function refreshPower() { if (!S.ds) return; stagePower(); renderAll(); }
+  function renderAll() {
+    renderCorrSummary(); buildTimelineBase(); render(S.idx); renderDayCharts(); renderPfCompare(); renderEnergy(); drawEvChart();
+  }
+
+  // ============================================================ ตารางจับคู่คอลัมน์
+  function renderMapping() {
+    const ds = S.ds, hdr = S.raw.header, first = S.raw.rows[0] || [];
+    let h = '<tr><th class="l">ความหมาย</th><th>จำเป็น</th><th class="l">คอลัมน์ในไฟล์</th><th class="l">ค่าตัวอย่าง (แถวแรก)</th></tr>';
+    for (const f of E.FIELDS) {
+      const ci = ds.map[f.key];
+      const found = ci != null;
+      const cls = found ? '' : (f.req ? 'neg' : '');
+      h += `<tr><td class="l">${esc(f.th)}</td><td>${f.req ? 'จำเป็น' : 'ทางเลือก'}</td>` +
+           `<td class="l ${cls}">${found ? esc(hdr[ci]) : (f.req ? '— ไม่พบ' : '— ไม่มี')}</td>` +
+           `<td class="l">${found && first[ci] != null ? esc(first[ci]) : ''}</td></tr>`;
+    }
+    $('mapTable').innerHTML = h;
+    $('fileTag').textContent = S.raw.name;
+    const bits = [
+      `${ds.n.toLocaleString()} แถว`, `${ds.tstr[0]} → ${ds.tstr[ds.n - 1]}`, `ช่วงละ ${ds.intervalMin} นาที`, `${ds.dayKeys.length} วัน`,
+      ds.meter ? `มิเตอร์ ${ds.meter}` : '', ds.dropped ? `ตัดแถวไม่สมบูรณ์/ซ้ำ ${ds.dropped} แถว` : '',
+      ds.hasInst ? 'มีกระแสขณะวัด (I1/I3)' : 'ไม่มี I1/I3 ขณะวัด → ใช้ค่าเฉลี่ยแทน',
+      ds.hasU12 ? 'ใช้ AngleU1U2 กำหนด ∠U1 (360 = 0°)' : 'ไม่มี AngleU1U2 → ถือว่า U1 = 0°',
+      ds.hasPFavg ? 'มี PF1_avg/PF3_avg' : 'ไม่มี PF1_avg/PF3_avg → ใช้มุมขณะวัดแทน',
+    ].filter(Boolean);
+    $('dsSummary').textContent = bits.join(' · ');
+  }
+
+  // ============================================================ การแก้ไข: สรุป + แถบเวลา
+  function renderCorrSummary() {
+    const ds = S.ds, cnt = [0, 0, 0, 0];
+    let fixed = 0;
+    for (let i = 0; i < ds.n; i++) { cnt[S.cls[i]]++; fixed += S.mask[i]; }
+    const hs = S.healthy;
+    const chk = E.estimatorCheck(S.ds, S.cls);
+    const pc = v => (v * 100).toFixed(0) + '%';
+    const fbNote = S.ds.est === 'pfavg' ? `สูตรที่ใช้: ขนาด PF จาก PF*_avg + ควอดแรนต์จากมุม ; แถวที่ไม่มี PF จึงใช้ cos(มุม) แทน: R ${S.ds.fb1.toLocaleString()} แถว, B ${S.ds.fb3.toLocaleString()} แถว. ` : 'สูตรที่ใช้: มุมขณะวัดตรง ๆ. ';
+    $('estNote').textContent = fbNote + (chk
+      ? `ตรวจคอลัมน์ (แถวปกติ ${chk.n.toLocaleString()}): มุมห่าง R−B ของโหลด (สมดุล ≈ 60°) จาก Angle = ${chk.sep.angle.toFixed(1)}° | จาก PF = ${chk.sep.pf.toFixed(1)}° ; แถวที่ lag จาก PF ต่างจาก Angle > 10°: R ${pc(chk.mismatch1)}, B ${pc(chk.mismatch3)}`
+        + (chk.maeAngle != null ? ` ; PF รวมเทียบ PF_avg (MAE): Angle ${chk.maeAngle.toFixed(3)} | PF ${chk.maePF.toFixed(3)}` : '')
+      : (S.ds.hasPFavg ? 'ไม่มีแถวพอให้ตรวจคอลัมน์' : 'ไม่มี PF1_avg/PF3_avg ในไฟล์ — ใช้มุมขณะวัด'));
+    $('healthyHint').textContent = hs.n
+      ? `แถวปกติ ${hs.n.toLocaleString()} แถว: V1 เฉลี่ย ${fmt(hs.v1)} V, V3 เฉลี่ย ${fmt(hs.v3)} V, ∠U1–U3 มัธยฐาน ${fmt(hs.sep)}°`
+      : 'ไม่มีแถวปกติให้เป็นค่าอ้างอิง (ตรวจค่า ∠Vby ปกติ / ช่วง ±)';
+    let t = `แถวปกติ ${cnt[0].toLocaleString()} · Y-open ${cnt[1].toLocaleString()} · ผิดปกติอื่น ${cnt[2].toLocaleString()} · ไม่มีแรงดัน ${cnt[3].toLocaleString()} · แก้แรงดันทั้งหมด ${fixed.toLocaleString()} แถว`;
+    const runs = E.runs(ds, S.cls).filter(r => r.cls !== E.CLASS.OK || r.n > 0);
+    const lines = runs.slice(0, 14).map(r =>
+      `${E.CLASS_NAME[r.cls]}: ${ds.tstr[r.start]} → ${ds.tstr[r.end]} (${r.n.toLocaleString()} แถว)`);
+    $('runsSummary').innerHTML = esc(t) + '<br>' + lines.map(esc).join('<br>') + (runs.length > 14 ? '<br>… (อีก ' + (runs.length - 14) + ' ช่วง)' : '');
+    renderManualList();
+  }
+  function renderManualList() {
+    $('manList').innerHTML = S.corr.manual.map((r, k) =>
+      `<li><span>${E.fmtMin(r.fromMin)} → ${E.fmtMin(r.toMin)}</span><span class="chip ${r.action === 'fix' ? 'fixed' : 'yopen'}">${r.action === 'fix' ? 'แก้แรงดัน' : 'ไม่แก้'}</span><button class="small" data-del="${k}">ลบ</button></li>`
+    ).join('');
+  }
+
+  const tlBase = document.createElement('canvas');
+  function buildTimelineBase() {
+    const cv = $('tlCanvas'), ds = S.ds;
+    const w = Math.max(200, cv.clientWidth), h = 56, dpr = window.devicePixelRatio || 1;
+    tlBase.width = w * dpr; tlBase.height = h * dpr;
+    const ctx = tlBase.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const n = ds.n;
+    for (let x = 0; x < w; x++) {
+      const i0 = Math.floor(x * n / w), i1 = Math.max(i0 + 1, Math.floor((x + 1) * n / w));
+      let other = 0, yfix = 0, yraw = 0, out = 0, ok = 0;
+      for (let i = i0; i < i1 && i < n; i++) {
+        const c = S.cls[i];
+        if (c === E.CLASS.OTHER) other++;
+        else if (c === E.CLASS.YOPEN) { if (S.mask[i]) yfix++; else yraw++; }
+        else if (c === E.CLASS.OUTAGE) { if (S.mask[i]) yfix++; else out++; }
+        else if (S.mask[i]) yfix++; else ok++;
+      }
+      let col = '#4fd67a';
+      if (other) col = '#ff5d5d';
+      else if (yraw) col = '#ffb454';
+      else if (yfix) col = '#5aa9ff';
+      else if (out > ok) col = '#3a4552';
+      ctx.fillStyle = col; ctx.fillRect(x, 0, 1, 30);
+    }
+    ctx.fillStyle = '#5a6774'; ctx.font = '9px monospace';
+    let prev = '';
+    for (let i = 0; i < n; i++) {
+      const m = ds.dayKey[i].slice(0, 7);
+      if (m !== prev) {
+        prev = m; const x = Math.floor(i * w / n);
+        ctx.fillRect(x, 30, 1, 5); ctx.fillText(m, Math.min(x + 2, w - 40), 46);
+      }
+    }
+  }
+  function drawTimeline() {
+    const cv = $('tlCanvas'), ctx = cv.getContext('2d');
+    const w = Math.max(200, cv.clientWidth), h = 56, dpr = window.devicePixelRatio || 1;
+    cv.width = w * dpr; cv.height = h * dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(tlBase, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const x = S.idx * w / S.ds.n;
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.min(w - 2, x), 0, 2, 34);
+  }
+  $('tlCanvas').addEventListener('click', e => {
+    if (!S.ds) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    render(Math.max(0, Math.min(S.ds.n - 1, Math.floor((e.clientX - r.left) / r.width * S.ds.n))));
+  });
+
+  // ============================================================ ตั้งค่าการแก้ไขจากช่องกรอก
+  function corrFromInputs() {
+    const num = (id, def) => { const v = parseFloat($(id).value); return isFinite(v) ? v : def; };
+    S.corr = E.sanitizeCorr({
+      auto: $('corrAuto').checked, phi: num('corrPhi', 60), tolOk: num('corrTolOk', 10),
+      yCenter: num('corrYCenter', 180), tolY: num('corrTolY', 20), magMode: $('corrMag').value, manual: S.corr.manual,
+    });
+    refreshCorrection();
+  }
+  function corrToInputs() {
+    const c = S.corr;
+    $('corrAuto').checked = c.auto; $('corrPhi').value = c.phi; $('corrTolOk').value = c.tolOk;
+    $('corrYCenter').value = c.yCenter; $('corrTolY').value = c.tolY; $('corrMag').value = c.magMode;
+  }
+  ['corrAuto', 'corrPhi', 'corrTolOk', 'corrYCenter', 'corrTolY', 'corrMag'].forEach(id => {
+    $(id).addEventListener('input', corrFromInputs); $(id).addEventListener('change', corrFromInputs);
+  });
+  $('phiFromData').addEventListener('click', () => {
+    if (S.healthy && isFinite(S.healthy.sep)) { $('corrPhi').value = Math.round(S.healthy.sep * 10) / 10; corrFromInputs(); }
+  });
+  $('manAdd').addEventListener('click', () => {
+    if (!S.ds) return;
+    const a = E.parseTime($('manFrom').value), b = E.parseTime($('manTo').value);
+    if (!isFinite(a) || !isFinite(b) || b < a) { setMsg('ช่วงเวลาที่กำหนดเองไม่ถูกต้อง (ต้องกรอกทั้งสองช่องและ "ถึง" ไม่ก่อน "ตั้งแต่")', 'error'); return; }
+    setMsg('');
+    S.corr.manual.push({ fromMin: a, toMin: b, action: $('manAction').value });
+    refreshCorrection();
+  });
+  $('manList').addEventListener('click', e => {
+    const k = e.target.getAttribute && e.target.getAttribute('data-del');
+    if (k == null) return;
+    S.corr.manual.splice(+k, 1); refreshCorrection();
+  });
+
+  // ============================================================ สมมติฐานการต่อสาย (4 role)
+  const vR_src = $('vR_src'), vR_off = $('vR_off'), vB_src = $('vB_src'), vB_off = $('vB_off');
+  const iR_src = $('iR_src'), iR_off = $('iR_off'), iB_src = $('iB_src'), iB_off = $('iB_off');
+  const presetSelect = $('presetSelect'), globalRotate = $('globalRotate');
+  function configFromInputs() {
+    return {
+      vR: { src: vR_src.value, off: +vR_off.value || 0 }, vB: { src: vB_src.value, off: +vB_off.value || 0 },
+      iR: { src: iR_src.value, off: +iR_off.value || 0 }, iB: { src: iB_src.value, off: +iB_off.value || 0 },
+    };
+  }
+  function configToInputs(c) {
+    vR_src.value = c.vR.src; vR_off.value = c.vR.off; vB_src.value = c.vB.src; vB_off.value = c.vB.off;
+    iR_src.value = c.iR.src; iR_off.value = c.iR.off; iB_src.value = c.iB.src; iB_off.value = c.iB.off;
+  }
+  presetSelect.addEventListener('change', () => {
+    const k = presetSelect.value;
+    if (k !== 'custom' && E.PRESETS[k]) configToInputs(E.PRESETS[k]);
+    S.preset = k; S.cfg = configFromInputs(); refreshPower();
+  });
+  [vR_src, vR_off, vB_src, vB_off, iR_src, iR_off, iB_src, iB_off].forEach(el => {
+    const h = () => { presetSelect.value = 'custom'; S.preset = 'custom'; S.cfg = configFromInputs(); refreshPower(); };
+    el.addEventListener('input', h); el.addEventListener('change', h);
+  });
+  $('resetBtn').addEventListener('click', () => {
+    presetSelect.value = 'orig'; S.preset = 'orig'; configToInputs(E.PRESETS.orig); S.cfg = configFromInputs(); refreshPower();
+  });
+
+  // ============================================================ K / ขนาดกระแส / มิเตอร์ / ไฟล์
+  $('kInput').addEventListener('input', () => {
+    const v = parseFloat($('kInput').value);
+    if (!(v > 0)) return;
+    S.K = v; S.kSource = 'ผู้ใช้กำหนด'; $('kNote').textContent = S.kSource;
+    refreshPower();
+  });
+  $('iMode').addEventListener('change', () => { S.iMode = $('iMode').value; refreshSources(); });
+  $('estMode').addEventListener('change', () => { if (!S.ds) return; S.est = $('estMode').value; E.prepare(S.ds, S.est); S.est = S.ds.est; $('estMode').value = S.est; refreshSources(); });
+  $('meterSel').addEventListener('change', () => { S.meter = $('meterSel').value; loadDataset(); });
+  $('fileInput').addEventListener('change', e => { const f = e.target.files[0]; if (f) handleFile(f); });
+  const dz = $('dropZone');
+  ['dragenter', 'dragover'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('over'); }));
+  document.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) handleFile(f); });
+
+  // บันทึก / โหลดการตั้งค่า
+  function download(name, content, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([content], { type: type || 'text/csv;charset=utf-8' }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  $('saveCfgBtn').addEventListener('click', () => {
+    download('vectorviewer_settings.json', JSON.stringify({
+      app: 'VectorViewer', version: 1, K: S.K, iMode: S.iMode, est: S.est, preset: S.preset, cfg: S.cfg, corr: S.corr,
+    }, null, 2), 'application/json');
+  });
+  $('loadCfgBtn').addEventListener('click', () => $('cfgFile').click());
+  $('cfgFile').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      if (j.app !== 'VectorViewer') throw new Error('ไม่ใช่ไฟล์ตั้งค่าของ VectorViewer');
+      if (j.K > 0) { S.K = +j.K; $('kInput').value = S.K; S.kSource = 'จากไฟล์ตั้งค่า'; $('kNote').textContent = S.kSource; }
+      if (j.iMode === 'avg' || j.iMode === 'inst') { S.iMode = j.iMode; $('iMode').value = j.iMode; }
+      if ((j.est === 'pfavg' || j.est === 'angle') && S.ds) { E.prepare(S.ds, j.est); S.est = S.ds.est; $('estMode').value = S.est; }
+      const okCfg = j.cfg && ['vR', 'vB', 'iR', 'iB'].every(k => j.cfg[k] && ['V1', 'V3', 'I1', 'I3'].includes(j.cfg[k].src) && isFinite(+j.cfg[k].off));
+      if (okCfg) { S.cfg = clone(j.cfg); configToInputs(S.cfg); S.preset = j.preset || 'custom'; presetSelect.value = ['orig', 'swap180', 'swap0', 'invR', 'invB', 'swapV'].includes(S.preset) ? S.preset : 'custom'; }
+      S.corr = E.sanitizeCorr(j.corr); corrToInputs();
+      setMsg('โหลดการตั้งค่าแล้ว', 'ok');
+      refreshSources();
+    } catch (err) { setMsg('โหลดการตั้งค่าไม่สำเร็จ: ' + err.message, 'error'); }
+    e.target.value = '';
+  });
+
+  // ============================================================ vector diagram
+  const slider = $('slider'), idxLabel = $('idxLabel'), timeLabel = $('timeLabel'), daySelect = $('daySelect');
+  const CX = 180, CY = 180, R_OUT = 130;
+  function polar(mag, ang, scale) { const r = ang * Math.PI / 180; return [CX + mag * scale * Math.cos(r), CY - mag * scale * Math.sin(r)]; }
+  function arrow(x2, y2, color, width, dash) {
+    if (Math.hypot(x2 - CX, y2 - CY) < 0.5) return '';
+    const a = Math.atan2(CY - y2, x2 - CX), L = 9;
+    const h1 = [x2 - L * Math.cos(a - Math.PI / 7), y2 + L * Math.sin(a - Math.PI / 7)];
+    const h2 = [x2 - L * Math.cos(a + Math.PI / 7), y2 + L * Math.sin(a + Math.PI / 7)];
+    return `<line x1="${CX}" y1="${CY}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}" stroke-linecap="round"${dash ? ' stroke-dasharray="4 3"' : ''}/>` +
+           `<polygon points="${x2},${y2} ${h1[0]},${h1[1]} ${h2[0]},${h2[1]}" fill="${color}"/>`;
+  }
+  function gridSvg() {
+    let g = '';
+    [1, 2 / 3, 1 / 3].forEach(f => { g += `<circle cx="${CX}" cy="${CY}" r="${R_OUT * f}" fill="none" stroke="#1c2733"/>`; });
+    for (let a = 0; a < 360; a += 30) {
+      const [x, y] = polar(138, a, 1), [tx, ty] = polar(148, a, 1);
+      g += `<line x1="${CX}" y1="${CY}" x2="${x}" y2="${y}" stroke="#182028"/>` +
+           `<text x="${tx}" y="${ty}" fill="#4a5866" font-size="9" text-anchor="middle" dominant-baseline="middle">${a}°</text>`;
+    }
+    return g;
+  }
+  function buildSVG(el, v1m, v1a, v3m, v3a, i1m, i1a, i3m, i3a, rot) {
+    const VS = R_OUT / S.vfull, IS = R_OUT / S.ifull;
+    v1a = norm360(v1a + rot); v3a = norm360(v3a + rot); i1a = norm360(i1a + rot); i3a = norm360(i3a + rot);
+    const [a1x, a1y] = polar(v1m, v1a, VS), [a3x, a3y] = polar(v3m, v3a, VS);
+    let s = gridSvg();
+    // Vrb = V1 − V3 (เส้นประเทา)
+    const vx = v1m * Math.cos(v1a * Math.PI / 180) - v3m * Math.cos(v3a * Math.PI / 180);
+    const vy = v1m * Math.sin(v1a * Math.PI / 180) - v3m * Math.sin(v3a * Math.PI / 180);
+    s += arrow(CX + vx * VS, CY - vy * VS, 'var(--vrb-color)', 1.6, true);
+    s += arrow(a1x, a1y, 'var(--v-color)', 3);
+    s += arrow(a3x, a3y, 'var(--v3-color)', 3);
+    let p = polar(i1m, i1a, IS); s += arrow(p[0], p[1], 'var(--i-color)', 2.5);
+    p = polar(i3m, i3a, IS);     s += arrow(p[0], p[1], 'var(--i3-color)', 2.5);
+    el.innerHTML = s;
+  }
+  function pfCell(label, val) {
+    if (val == null || !isFinite(val)) return `<div><span class="k">${label}</span><span class="v">-</span></div>`;
+    const c = val < 0 ? 'pf-bad' : (Math.abs(val) > 0.8 ? 'pf-good' : '');
+    return `<div><span class="k">${label}</span><span class="v ${c}">${val.toFixed(3)}</span></div>`;
+  }
+  const numCell = (label, v) => `<div><span class="k">${label}</span><span class="v">${v.toFixed(2)}</span></div>`;
+  function powerBlock(h, L) {
+    return `<div class="section">kW / kVAR / kVA</div>
+      ${numCell('P' + L('R') + ' (kW)', h.R.P)} ${numCell('Q' + L('R') + ' (kVAR)', h.R.Q)}
+      ${numCell('P' + L('B') + ' (kW)', h.B.P)} ${numCell('Q' + L('B') + ' (kVAR)', h.B.Q)}
+      ${numCell('P total (kW)', h.P_tot)} ${numCell('Q total (kVAR)', h.Q_tot)}
+      ${numCell('S total (kVA)', h.S_tot)} ${pfCell('PF total', h.PF_tot)}`;
+  }
+  function statusChip(i) {
+    const c = S.cls[i];
+    return S.mask[i] ? `<span class="chip fixed">แก้แรงดันแล้ว (${E.CLASS_NAME[c]})</span>`
+                     : `<span class="chip ${CLASS_KEY[c]}">${E.CLASS_NAME[c]}</span>`;
+  }
+
+  function render(idx) {
+    if (!S.ds || !S.recP) return;
+    S.idx = idx;
+    const ds = S.ds, d = S.rec[idx], o = S.recP[idx], c0 = S.cor0[idx], h = S.corP[idx];
+    const rot = +globalRotate.value || 0;
+    slider.value = idx; idxLabel.textContent = idx; timeLabel.textContent = ds.tstr[idx]; daySelect.value = ds.dayKey[idx];
+
+    buildSVG($('svgOrig'), d.v1m, d.v1a, d.v3m, d.v3a, d.i1m, d.i1d, d.i3m, d.i3d, rot);   // ทิศกระแส = ตามมุมที่วัดจริง
+    buildSVG($('svgHyp'), h.R.Vm, h.R.Va, h.B.Vm, h.B.Va, h.R.Im, h.R.Iad, h.B.Im, h.B.Iad, $('pinV').checked ? rot - h.R.Va : rot);
+
+    const warn = S.cls[idx] !== E.CLASS.OK && S.cls[idx] !== E.CLASS.OUTAGE;
+    const pfR = ds.hasPF ? ds.pf1[idx] : o.R.pf, pfB = ds.hasPF ? ds.pf3[idx] : o.B.pf;
+    $('readoutOrig').innerHTML =
+      `<div><span class="k">สถานะแถว</span><span class="v">${statusChip(idx)}</span></div>
+       <div><span class="k">V1 / V3</span><span class="v">${fmt(d.v1m)} V / ${fmt(d.v3m)} V</span></div>
+       <div><span class="k">I1 / I3 (${S.iMode === 'inst' ? 'ขณะวัด' : 'เฉลี่ย'})</span><span class="v">${d.i1m} A / ${d.i3m} A</span></div>
+       <div><span class="k">∠V3 เทียบ V1 (ปกติ ≈ ${S.corr.phi}°)</span><span class="v ${warn ? 'v-warn' : ''}">${fmt(norm360(d.v3a - d.v1a))}°${warn ? ' ⚠' : ''}</span></div>
+       <div><span class="k">|Vrb| = |V1 − V3|</span><span class="v">${fmt(Math.hypot(d.v1m * Math.cos(d.v1a * Math.PI / 180) - d.v3m * Math.cos(d.v3a * Math.PI / 180), d.v1m * Math.sin(d.v1a * Math.PI / 180) - d.v3m * Math.sin(d.v3a * Math.PI / 180)))} V</span></div>
+       <div><span class="k">lag ที่ใช้คำนวณ R / B</span><span class="v">${fmt(S.ds.lag1[idx])}° (${S.ds.src1[idx] ? 'PF' : 'มุม'}) / ${fmt(S.ds.lag3[idx])}° (${S.ds.src3[idx] ? 'PF' : 'มุม'})</span></div>
+       <div><span class="k">lag ตามมุมที่วัด R / B</span><span class="v">${fmt(norm360(S.ds.a1[idx]))}° / ${fmt(norm360(S.ds.a3[idx]))}°</span></div>
+       <div><span class="k">∠Ir, ∠Ib ตามมุมที่วัด (CCW)</span><span class="v">${fmt(d.i1d)}° / ${fmt(d.i3d)}°</span></div>
+       ${pfCell('PF1 (R) รายงาน', pfR)} ${pfCell('PF3 (B) รายงาน', pfB)}
+       ${pfCell('PF จากมุม R = cos(Angle_L1)', Math.cos(S.ds.a1[idx] * Math.PI / 180))} ${pfCell('PF จากมุม B = cos(Angle_L3)', Math.cos(S.ds.a3[idx] * Math.PI / 180))}
+       ${powerBlock(o, r => '_' + r)}`;
+
+    $('readoutHyp').innerHTML =
+      `<div><span class="k">สถานะแถว</span><span class="v">${statusChip(idx)}</span></div>
+       <div><span class="k">V(R) / V(B)</span><span class="v ${S.mask[idx] ? 'v-fix' : ''}">${fmt(h.R.Vm)} V / ${fmt(h.B.Vm)} V</span></div>
+       <div><span class="k">I(R) / I(B)</span><span class="v">${h.R.Im.toFixed(3)} A / ${h.B.Im.toFixed(3)} A</span></div>
+       <div><span class="k">∠V(R), ∠V(B) (CCW)</span><span class="v ${S.mask[idx] ? 'v-fix' : ''}">${fmt(h.R.Va)}° / ${fmt(h.B.Va)}°</span></div>
+       <div><span class="k">∠I(R), ∠I(B) ตามมุมที่วัด (CCW)</span><span class="v">${fmt(h.R.Iad)}° / ${fmt(h.B.Iad)}°</span></div>
+       <div><span class="k">kWh / kVARh ช่วงนี้</span><span class="v">${(h.P_tot * ds.intervalMin / 60).toFixed(2)} / ${(h.Q_tot * ds.intervalMin / 60).toFixed(2)}</span></div>
+       ${pfCell('PF(R)', h.R.pf)} ${pfCell('PF(B)', h.B.pf)}
+       ${powerBlock(h, r => '(' + r + ')')}`;
+    drawTimeline();
+  }
+
+  slider.addEventListener('input', () => render(+slider.value));
+  daySelect.addEventListener('change', () => {
+    const r = S.dayRanges.find(x => x.key === daySelect.value);
+    if (r) render(r.start);
+  });
+  const step = () => +$('stepSel').value || 1;
+  $('prevBtn').addEventListener('click', () => S.ds && render(Math.max(0, S.idx - step())));
+  $('nextBtn').addEventListener('click', () => S.ds && render(Math.min(S.ds.n - 1, S.idx + step())));
+  globalRotate.addEventListener('input', () => render(S.idx));
+  $('pinV').addEventListener('change', () => S.ds && render(S.idx));
+  let playing = false, timer = null;
+  $('playBtn').addEventListener('click', e => {
+    playing = !playing; e.target.textContent = playing ? '⏸ Pause' : '▶ Play';
+    if (playing) timer = setInterval(() => { if (!S.ds) return; let n = S.idx + step(); if (n > S.ds.n - 1) n = 0; render(n); }, 180);
+    else clearInterval(timer);
+  });
+
+  // ============================================================ kW/kVAR รายวัน
+  const daySlider = $('daySlider');
+  function fmtTick(v, range) { return v.toFixed(range < 10 ? 2 : range < 100 ? 1 : 0); }
+  function dayLineChart(cv, key) {
+    const ds = S.ds, dr = S.dayRanges[+daySlider.value];
+    const ctx = cv.getContext('2d'), w = cv.clientWidth, h = 260, dpr = window.devicePixelRatio || 1;
+    cv.width = w * dpr; cv.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    const padL = 52, padR = 10, padT = 18, padB = 20, plotW = w - padL - padR, plotH = h - padT - padB;
+    const roles = ['R', 'B', 'T'];
+    const pick = (rec, role) => role === 'R' ? rec.R[key] : role === 'B' ? rec.B[key] : (key === 'P' ? rec.P_tot : rec.Q_tot);
+    let yMin = Infinity, yMax = -Infinity;
+    for (let i = dr.start; i <= dr.end; i++) roles.forEach(r => {
+      for (const v of [pick(S.recP[i], r), pick(S.corP[i], r)]) { if (v < yMin) yMin = v; if (v > yMax) yMax = v; }
+    });
+    if (!isFinite(yMin)) { yMin = -1; yMax = 1; }
+    if (yMin === yMax) { yMin -= 1; yMax += 1; }
+    const pad = (yMax - yMin) * 0.08; yMin -= pad; yMax += pad;
+    const xPix = m => padL + plotW * (m / 1440), yPix = v => padT + plotH * (1 - (v - yMin) / (yMax - yMin));
+    ctx.lineWidth = 1; ctx.font = '9px monospace';
+    for (let s = 0; s <= 4; s++) {
+      const v = yMin + (yMax - yMin) * s / 4, y = yPix(v);
+      ctx.strokeStyle = '#243040'; ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillStyle = '#5a6774'; ctx.fillText(fmtTick(v, yMax - yMin), 4, y + 3);
+    }
+    for (let hr = 0; hr <= 24; hr += 3) {
+      const x = xPix(hr * 60);
+      ctx.strokeStyle = '#1a2430'; ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+      ctx.fillStyle = '#5a6774'; ctx.fillText(String(hr).padStart(2, '0') + ':00', Math.min(x - 12, w - padR - 26), h - 4);
+    }
+    if (yMin < 0 && yMax > 0) { ctx.strokeStyle = '#3a4552'; ctx.beginPath(); ctx.moveTo(padL, yPix(0)); ctx.lineTo(w - padR, yPix(0)); ctx.stroke(); }
+    const colors = { R: '#4fc3f7', B: '#7ee787', T: '#ffb454' };
+    const gap = ds.intervalMin * 2;
+    function trace(src, dash, role) {
+      ctx.beginPath(); ctx.setLineDash(dash); ctx.strokeStyle = colors[role]; ctx.lineWidth = role === 'T' ? 2 : 1.3;
+      let prev = null;
+      for (let i = dr.start; i <= dr.end; i++) {
+        const x = xPix(ds.xmin[i]), y = yPix(pick(src[i], role));
+        if (prev === null || ds.xmin[i] - prev > gap) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        prev = ds.xmin[i];
+      }
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    roles.forEach(r => { trace(S.recP, [], r); trace(S.corP, [5, 3], r); });
+    let lx = padL;
+    [['R', colors.R], ['B', colors.B], ['Total', colors.T]].forEach(([label, color]) => {
+      ctx.fillStyle = color; ctx.fillRect(lx, 5, 14, 3);
+      ctx.fillStyle = '#8b98a5'; ctx.font = '10px monospace'; ctx.fillText(label, lx + 18, 11);
+      lx += ctx.measureText(label).width + 40;
+    });
+    ctx.fillStyle = '#8b98a5'; ctx.fillText('เส้นทึบ=บันทึกเดิม  เส้นประ=หลังแก้ไข', lx + 10, 11);
+  }
+  function renderDayCharts() {
+    if (!S.ds) return;
+    const dr = S.dayRanges[+daySlider.value];
+    $('dayIdxLabel').textContent = daySlider.value; $('dayLabel').textContent = dr.key;
+    dayLineChart($('dayPChart'), 'P'); dayLineChart($('dayQChart'), 'Q');
+  }
+  daySlider.addEventListener('input', renderDayCharts);
+  $('dayPrevBtn').addEventListener('click', () => { daySlider.value = Math.max(0, +daySlider.value - 1); renderDayCharts(); });
+  $('dayNextBtn').addEventListener('click', () => { daySlider.value = Math.min(S.dayRanges.length - 1, +daySlider.value + 1); renderDayCharts(); });
+  let dayPlaying = false, dayTimer = null;
+  $('dayPlayBtn').addEventListener('click', e => {
+    dayPlaying = !dayPlaying; e.target.textContent = dayPlaying ? '⏸ Pause' : '▶ Play';
+    if (dayPlaying) dayTimer = setInterval(() => { let n = +daySlider.value + 1; if (n > S.dayRanges.length - 1) n = 0; daySlider.value = n; renderDayCharts(); }, 600);
+    else clearInterval(dayTimer);
+  });
+
+  // ============================================================ สรุปพลังงาน
+  function renderEnergy() {
+    const ds = S.ds, gran = $('aggGran').value, split = $('aggSplit').checked;
+    const agg = E.aggregate(ds, S.recP, S.corP, S.mask, gran);
+    const sgn = v => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
+    let head1 = `<tr><th class="l" rowspan="2">${gran === 'month' ? 'เดือน' : 'วัน'}</th><th rowspan="2">แถว</th><th rowspan="2">แก้แรงดัน</th>`;
+    const grp = label => {
+      const sub = split ? ['kWh+', 'kWh−', 'kWh สุทธิ', 'kVARh+', 'kVARh−', 'kVARh สุทธิ', 'kW สูงสุด'] : ['kWh สุทธิ', 'kVARh สุทธิ', 'kW สูงสุด'];
+      head1 += `<th class="grp" colspan="${sub.length}">${label}</th>`;
+      return sub;
+    };
+    const subRec = grp('บันทึกเดิม'), subCor = grp('หลังแก้ไข');
+    head1 += `<th class="grp" colspan="3">ผลต่าง (หลัง − เดิม)</th></tr>`;
+    let head2 = '<tr>' + subRec.concat(subCor, ['Δ kWh', 'Δ kVARh', 'Δ kWh %']).map(s => `<th>${s}</th>`).join('') + '</tr>';
+    const scen = s => split
+      ? [s.kwhPos, s.kwhNeg, E.netKwh(s), s.kvarhPos, s.kvarhNeg, E.netKvarh(s), s.pmax]
+      : [E.netKwh(s), E.netKvarh(s), s.pmax];
+    const row = (a, cls) => {
+      const dk = E.netKwh(a.cor) - E.netKwh(a.rec), dq = E.netKvarh(a.cor) - E.netKvarh(a.rec);
+      const pct = Math.abs(E.netKwh(a.rec)) > 1e-9 ? dk / Math.abs(E.netKwh(a.rec)) * 100 : NaN;
+      return `<tr class="${cls || ''}"><td>${esc(a.key)}</td><td>${a.n.toLocaleString()}</td><td>${a.nFixed.toLocaleString()}</td>` +
+        scen(a.rec).concat(scen(a.cor)).map(v => `<td>${fmt(v, 1)}</td>`).join('') +
+        `<td class="${sgn(dk)}">${fmt(dk, 1)}</td><td class="${sgn(dq)}">${fmt(dq, 1)}</td><td class="${sgn(dk)}">${isFinite(pct) ? fmt(pct, 1) + '%' : '-'}</td></tr>`;
+    };
+    $('aggTable').innerHTML = '<thead>' + head1 + head2 + '</thead><tbody>' + agg.rows.map(a => row(a)).join('') + row(agg.total, 'total') + '</tbody>';
+    S.agg = agg;
+  }
+  $('aggGran').addEventListener('change', () => S.ds && renderEnergy());
+  $('aggSplit').addEventListener('change', () => S.ds && renderEnergy());
+  const baseName = () => (S.meter || (S.raw ? S.raw.name.replace(/\.[^.]+$/, '') : 'meter'));
+  $('dlSummary').addEventListener('click', () => {
+    if (!S.ds) return;
+    const gran = $('aggGran').value;
+    download(`${baseName()}_energy_${gran}.csv`, E.summaryCsv(S.agg, gran));
+  });
+  $('dlInterval').addEventListener('click', () => {
+    if (!S.ds) return;
+    download(`${baseName()}_interval_corrected.csv`, E.intervalCsv(S.ds, S.cls, S.mask, S.recP, S.corP, S.cor0));
+  });
+
+  // ============================================================ PF รายชั่วโมง
+  function hourlyAverages() {
+    const ds = S.ds, from = $('statFrom').value, to = $('statTo').value, sums = {};
+    let used = 0;
+    for (let i = 0; i < ds.n; i++) {
+      const day = ds.dayKey[i];
+      if (day < from || day > to) continue;
+      const d = S.rec[i];
+      if (!(d.v1m > 0 && d.v3m > 0 && d.i1m > 0 && d.i3m > 0)) continue;
+      const hour = parseInt(ds.tstr[i].slice(11, 13), 10);
+      const s = sums[hour] || (sums[hour] = { n: 0, pfR: 0, pfB: 0, hpfR: 0, hpfB: 0 });
+      s.n++; used++;
+      s.pfR += ds.hasPF ? ds.pf1[i] : S.recP[i].R.pf; s.pfB += ds.hasPF ? ds.pf3[i] : S.recP[i].B.pf;
+      s.hpfR += S.corP[i].R.pf; s.hpfB += S.corP[i].B.pf;
+    }
+    $('statCount').textContent = `ใช้ ${used.toLocaleString()} จาก ${ds.n.toLocaleString()} แถว`;
+    const out = [];
+    for (let hr = 0; hr < 24; hr++) { const s = sums[hr]; if (s) out.push({ hour: hr, pfR: s.pfR / s.n, pfB: s.pfB / s.n, hpfR: s.hpfR / s.n, hpfB: s.hpfB / s.n }); }
+    return out;
+  }
+  // กราฟเส้นรายชั่วโมง (แกน y = PF −1…+1) ; series = [{k, color, dash, label}], rows = [{hour, ...ค่าตาม k}]
+  function hourlyPfChart(cv, rows, series) {
+    const ctx = cv.getContext('2d'), w = cv.clientWidth, h = 240, dpr = window.devicePixelRatio || 1;
+    cv.width = w * dpr; cv.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    const padL = 40, padR = 10, padT = 18, padB = 24, plotW = w - padL - padR, plotH = h - padT - padB, n = rows.length;
+    const yPix = v => padT + plotH * (1 - (v + 1) / 2), xPix = i => padL + plotW * (i / (n - 1 || 1));
+    ctx.strokeStyle = '#243040'; ctx.lineWidth = 1;
+    for (let v = -1; v <= 1.001; v += 0.5) {
+      const y = yPix(v); ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillStyle = '#5a6774'; ctx.font = '10px monospace'; ctx.fillText(v.toFixed(1), 6, y + 3);
+    }
+    ctx.beginPath(); ctx.moveTo(padL, yPix(0)); ctx.lineTo(w - padR, yPix(0)); ctx.strokeStyle = '#3a4552'; ctx.stroke();
+    series.forEach(s => {
+      ctx.beginPath(); ctx.setLineDash(s.dash); ctx.strokeStyle = s.color; ctx.lineWidth = 2;
+      rows.forEach((r, i) => { const x = xPix(i), y = yPix(r[s.k]); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      ctx.stroke(); ctx.setLineDash([]);
+    });
+    ctx.fillStyle = '#5a6774'; ctx.font = '9px monospace';
+    rows.forEach((r, i) => { if (i % 2 === 0) ctx.fillText(r.hour + 'h', xPix(i) - 6, h - 6); });
+    let lx = padL;
+    series.forEach(s => {
+      ctx.fillStyle = s.color; ctx.fillRect(lx, 5, 10, 3);
+      ctx.fillStyle = '#8b98a5'; ctx.font = '10px monospace'; ctx.fillText(s.label, lx + 14, 11);
+      lx += ctx.measureText(s.label).width + 34;
+    });
+  }
+  function drawEvChart() {
+    if (!S.ds) return;
+    hourlyPfChart($('evChart'), hourlyAverages(), [
+      { k: 'pfR', color: '#ff5d5d', dash: [], label: 'PF R บันทึกเดิม' }, { k: 'pfB', color: '#ffb454', dash: [], label: 'PF B บันทึกเดิม' },
+      { k: 'hpfR', color: '#4fc3f7', dash: [4, 3], label: 'PF R หลังแก้ไข' }, { k: 'hpfB', color: '#4fd67a', dash: [4, 3], label: 'PF B หลังแก้ไข' }]);
+  }
+
+  // ============================================================ เทียบ PF จากมุม กับ PF ที่มิเตอร์รายงาน
+  const hourOf = i => parseInt(S.ds.tstr[i].slice(11, 13), 10);
+  function renderPfCompare() {
+    const ds = S.ds, C = E.CLASS;
+    const groups = [
+      ['ปกติ ทั้งหมด', i => S.cls[i] === C.OK], ['ปกติ กลางคืน 00–05', i => S.cls[i] === C.OK && hourOf(i) <= 5],
+      ['ปกติ กลางวัน 08–16', i => S.cls[i] === C.OK && hourOf(i) >= 8 && hourOf(i) <= 16], ['ปกติ เย็น 18–23', i => S.cls[i] === C.OK && hourOf(i) >= 18],
+      ['Y-open ทั้งหมด', i => S.cls[i] === C.YOPEN], ['Y-open กลางคืน 00–05', i => S.cls[i] === C.YOPEN && hourOf(i) <= 5],
+      ['Y-open กลางวัน 08–16', i => S.cls[i] === C.YOPEN && hourOf(i) >= 8 && hourOf(i) <= 16],
+    ];
+    const cell = (x, bad) => x
+      ? `<td>${x.rep.toFixed(3)}</td><td>${x.ang.toFixed(3)}</td><td class="${Math.abs(x.bias) > 0.1 ? 'neg' : ''}">${x.bias >= 0 ? '+' : ''}${x.bias.toFixed(3)}</td><td class="${x.mae > 0.1 ? 'neg' : ''}">${x.mae.toFixed(3)}</td><td>${x.corr == null ? '-' : x.corr.toFixed(3)}</td>`
+      : '<td colspan="5">-</td>';
+    let h = '<thead><tr><th class="l" rowspan="2">กลุ่มแถว</th><th rowspan="2">แถว</th><th class="grp" colspan="5">R: PF1 (รายงาน) vs cos(Angle_L1)</th><th class="grp" colspan="5">B: PF3 (รายงาน) vs cos(Angle_L3)</th><th class="grp" colspan="5">รวม: PF_avg vs PF จากมุม</th></tr><tr>'
+      + ['รายงาน', 'จากมุม', 'bias', 'MAE', 'corr'].map(t => `<th>${t}</th>`).join('').repeat(3) + '</tr></thead><tbody>';
+    for (const [name, f] of groups) {
+      const r = E.pfCompare(ds, f);
+      if (!r.n) continue;
+      h += `<tr><td>${name}</td><td>${r.n.toLocaleString()}</td>${cell(r.R)}${cell(r.B)}${cell(r.T)}</tr>`;
+    }
+    $('pfCmpTable').innerHTML = h + '</tbody>';
+    drawPfCmpChart();
+  }
+  function drawPfCmpChart() {
+    const ds = S.ds, st = $('cmpState').value, sums = {};
+    let used = 0;
+    for (let i = 0; i < ds.n; i++) {
+      if (!(ds.v1[i] > 0 && ds.v3[i] > 0 && ds.i1avg[i] > 0.05 && ds.i3avg[i] > 0.05)) continue;
+      if (st === 'ok' && S.cls[i] !== E.CLASS.OK) continue;
+      if (st === 'yopen' && S.cls[i] !== E.CLASS.YOPEN) continue;
+      const hr = hourOf(i), a = sums[hr] || (sums[hr] = { n: 0, r: 0, b: 0, ar: 0, ab: 0 });
+      a.n++; used++;
+      a.r += ds.hasPF ? ds.pf1[i] : NaN; a.b += ds.hasPF ? ds.pf3[i] : NaN;
+      a.ar += Math.cos(ds.a1[i] * Math.PI / 180); a.ab += Math.cos(ds.a3[i] * Math.PI / 180);
+    }
+    $('cmpCount').textContent = `ใช้ ${used.toLocaleString()} แถว`;
+    const rows = [];
+    for (let hr = 0; hr < 24; hr++) { const a = sums[hr]; if (a) rows.push({ hour: hr, r: a.r / a.n, b: a.b / a.n, ar: a.ar / a.n, ab: a.ab / a.n }); }
+    hourlyPfChart($('pfCmpChart'), rows, [
+      { k: 'r', color: '#ff5d5d', dash: [], label: 'PF1 รายงาน (R)' }, { k: 'ar', color: '#ff5d5d', dash: [4, 3], label: 'cos(Angle_L1)' },
+      { k: 'b', color: '#ffb454', dash: [], label: 'PF3 รายงาน (B)' }, { k: 'ab', color: '#ffb454', dash: [4, 3], label: 'cos(Angle_L3)' }]);
+  }
+  $('cmpState').addEventListener('change', () => S.ds && drawPfCmpChart());
+  ['statFrom', 'statTo'].forEach(id => $(id).addEventListener('change', drawEvChart));
+  window.addEventListener('resize', () => { if (S.ds) { buildTimelineBase(); drawTimeline(); renderDayCharts(); drawEvChart(); drawPfCmpChart(); } });
+
+  // ============================================================ เริ่มต้น
+  configToInputs(E.PRESETS.orig); presetSelect.value = 'orig'; corrToInputs();
+  window.VectorViewerApp = { S, handleFile };   // เพื่อการทดสอบ
+})();

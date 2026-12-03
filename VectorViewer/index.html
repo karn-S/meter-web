@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vector Viewer — 3P3W Load Profile</title>
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<header>
+  <h1>Vector Viewer — 3P3W 2-Element Load Profile</h1>
+  <p>นำเข้าไฟล์ PQCAL_EX (.xlsx / .csv จาก <code>CodeMEA/HESStorge_changeformat</code>) → ดู vector, ตรวจแรงดันผิดปกติ (เช่น VT เฟส Y ขาด), แก้ vector แล้วคำนวณ kW / kVAR / kWh ใหม่ · ประมวลผลในเบราว์เซอร์ทั้งหมด ไม่ส่งข้อมูลออก</p>
+</header>
+<div class="wrap">
+
+  <div class="controls dropzone" id="dropZone">
+    <div class="field">
+      <label>นำเข้าไฟล์ (.xlsx / .csv) หรือลากมาวางที่นี่</label>
+      <input type="file" id="fileInput" accept=".xlsx,.csv,.txt">
+    </div>
+    <div class="field">
+      <label>K = CTratio × VTratio</label>
+      <input type="number" id="kInput" value="1000" min="0" step="any">
+      <div class="hint" id="kNote">ค่าเริ่มต้น 1000</div>
+    </div>
+    <div class="field">
+      <label>ขนาดกระแส</label>
+      <select id="iMode">
+        <option value="avg">เฉลี่ย 15 นาที (I1_avg / I3_avg)</option>
+        <option value="inst">ขณะวัด (I1 / I3)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>สูตร lag ของ element (ใช้คำนวณ P/Q)</label>
+      <select id="estMode">
+        <option value="pfavg">PF เฉลี่ย (PF1_avg/PF3_avg) ให้ขนาด + มุมบอกควอดแรนต์ ; ไม่มี PF → ใช้ cos(มุม) (ค่าเริ่มต้น)</option>
+        <option value="angle">มุมขณะวัด Angle_L1/Angle_L3 ตรง ๆ</option>
+      </select>
+      <div class="hint" id="estNote"></div>
+    </div>
+    <div class="field" id="meterField" hidden>
+      <label>มิเตอร์</label>
+      <select id="meterSel"></select>
+    </div>
+    <div class="field">
+      <label>การตั้งค่า</label>
+      <div style="display:flex; gap:6px;">
+        <button id="saveCfgBtn" class="small">บันทึก JSON</button>
+        <button id="loadCfgBtn" class="small">โหลด JSON</button>
+        <input type="file" id="cfgFile" accept=".json" hidden>
+      </div>
+    </div>
+  </div>
+  <div class="msg" id="msg" hidden></div>
+
+  <div class="empty" id="emptyState">
+    <b>วิธีใช้</b><br>
+    1. เลือกไฟล์ผลลัพธ์ของ <code>HESStorge_changeformat</code> เช่น <code>351..._Profile_final_PQCAL_EX.xlsx</code> (ไม่ต้องมีคอลัมน์ที่คำนวณไว้ — โปรแกรมคำนวณ P/Q ใหม่เอง)<br>
+    2. ตรวจตารางจับคู่คอลัมน์ว่าตรงกับที่เข้าใจ · ปรับ K (ค่าเริ่มต้น 1000 หรืออ่านจากสูตรในไฟล์)<br>
+    3. ดูแถบสถานะเวลา: แถวที่ U1–U3 ≈ 180° (VT เฟส Y ขาด) จะถูกแก้แรงดันตามที่ตั้งไว้ แล้วดูผล kW / kVAR / kWh ก่อน–หลังแก้<br>
+    4. ดาวน์โหลด CSV ผลสรุปหรือรายช่วง 15 นาที ; บันทึกการตั้งค่าเป็น JSON เพื่อโหลดซ้ำภายหลัง
+  </div>
+
+  <div id="app" hidden>
+
+    <div class="card" style="margin-top:0">
+      <h2>ข้อมูลที่นำเข้า &amp; การจับคู่คอลัมน์ <span class="tag orig" id="fileTag"></span></h2>
+      <p id="dsSummary"></p>
+      <div class="scroll" style="max-height:460px"><table class="grid" id="mapTable"></table></div>
+    </div>
+
+    <div class="card">
+      <h2>สถานะแรงดัน &amp; การแก้ vector <span class="tag hyp">CORRECTION</span></h2>
+      <canvas id="tlCanvas" height="56"></canvas>
+      <div class="legend">
+        <span><i class="sq" style="background:#4fd67a"></i>ปกติ (U1–U3 ≈ 60°)</span>
+        <span><i class="sq" style="background:#5aa9ff"></i>Y-open — แก้แล้ว</span>
+        <span><i class="sq" style="background:#ffb454"></i>Y-open — ยังไม่แก้</span>
+        <span><i class="sq" style="background:#ff5d5d"></i>ผิดปกติอื่น</span>
+        <span><i class="sq" style="background:#3a4552"></i>ไม่มีแรงดัน</span>
+        <span>คลิกแถบเพื่อไปยังเวลานั้น</span>
+      </div>
+      <p id="runsSummary"></p>
+      <div class="corrbox">
+        <label class="check"><input type="checkbox" id="corrAuto" checked> แก้แรงดันอัตโนมัติสำหรับแถวที่ตรวจพบว่า VT เฟส Y ขาด (U1–U3 ≈ 180°)</label>
+        <div class="fields">
+          <div class="field"><label>∠Vby นำ Vry ปกติ (deg)</label><input type="number" id="corrPhi" value="60" step="0.1"></div>
+          <div class="field"><label>ปกติ ± (deg)</label><input type="number" id="corrTolOk" value="10" step="1" min="0"></div>
+          <div class="field"><label>มุม Y-open (deg)</label><input type="number" id="corrYCenter" value="180" step="1"></div>
+          <div class="field"><label>Y-open ± (deg)</label><input type="number" id="corrTolY" value="20" step="1" min="0"></div>
+          <div class="field">
+            <label>ขนาด V ที่สร้างใหม่</label>
+            <select id="corrMag">
+              <option value="vrb">จาก |U1−U3| (สมดุล: |Vry| = |Vby| = |Vrb|)</option>
+              <option value="healthy">ค่าเฉลี่ย V1 / V3 ของช่วงปกติ</option>
+            </select>
+          </div>
+          <button id="phiFromData" class="small" title="ตั้ง ∠Vby ตามค่ามัธยฐานของแถวปกติ">ใช้ ∠ จากข้อมูล</button>
+        </div>
+        <div class="hint" id="healthyHint"></div>
+        <div class="hint">หลักการ: เมื่อ VT เฟส Y ขาด จุดร่วมของ U1/U3 ลอย → U1, U3 ที่มิเตอร์วัดได้เหลือประมาณครึ่งหนึ่งของ Vrb และอยู่ตรงข้ามกัน (~180°) แต่ <code>Vrb = U1 − U3</code> ยังถูกต้อง ; สมมติระบบสมดุลลำดับเฟส R-Y-B จึงสร้าง Vry, Vby จริงกลับได้ โดยกระแสและมุมกระแสไม่ต้องแก้ (CT ไม่ได้รับผลกระทบ)</div>
+      </div>
+      <div class="corrbox">
+        <div class="fields">
+          <div class="field"><label>กำหนดเอง: ตั้งแต่</label><input type="datetime-local" id="manFrom"></div>
+          <div class="field"><label>ถึง</label><input type="datetime-local" id="manTo"></div>
+          <div class="field"><label>ให้</label>
+            <select id="manAction"><option value="fix">แก้แรงดันช่วงนี้</option><option value="nofix">ไม่แก้ช่วงนี้</option></select>
+          </div>
+          <button id="manAdd" class="small">เพิ่มช่วง</button>
+        </div>
+        <ul class="manual" id="manList"></ul>
+        <div class="hint">ช่วงที่กำหนดเองมีลำดับก่อนการตรวจอัตโนมัติ (ช่วงที่เพิ่มทีหลังชนะ) — ใช้กับแถวช่วงรอยต่อที่ถูกจัดเป็น "ผิดปกติอื่น" หรือเมื่อไม่ต้องการแก้บางช่วง</div>
+      </div>
+    </div>
+
+    <div class="controls" style="margin-top:22px;">
+      <div class="grow">
+        <label>เวลา / Time index (<span id="idxLabel">0</span> / <span id="idxMax">0</span>)</label>
+        <input type="range" id="slider" min="0" max="0" value="0" step="1">
+      </div>
+      <div class="field"><label>เลือกวัน</label><select id="daySelect"></select></div>
+      <div class="field">
+        <label>ไปยัง</label>
+        <div style="display:flex; gap:6px;">
+          <button id="prevBtn">◀</button>
+          <button id="playBtn" class="primary">▶ Play</button>
+          <button id="nextBtn">▶</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>ก้าวต่อครั้ง</label>
+        <select id="stepSel">
+          <option value="1">15 นาที</option><option value="4">1 ชั่วโมง</option>
+          <option value="16">4 ชั่วโมง</option><option value="96">1 วัน</option>
+        </select>
+      </div>
+      <div class="field"><label>หมุนกรอบอ้างอิง (deg)</label><input type="number" id="globalRotate" value="0" step="15"></div>
+      <div class="timelabel" id="timeLabel">--</div>
+    </div>
+
+    <div class="panels">
+      <div class="panel">
+        <h2>1.1 บันทึกเดิม (Recorded) <span class="tag orig">AS RECORDED</span></h2>
+        <svg id="svgOrig" viewBox="0 0 360 360"></svg>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--v-color)"></i>V1 = Vry</span>
+          <span><i class="dot" style="background:var(--v3-color)"></i>V3 = Vby</span>
+          <span><i class="dot" style="background:var(--i-color)"></i>Ir (I1)</span>
+          <span><i class="dot" style="background:var(--i3-color)"></i>Ib (I3)</span>
+          <span><i class="dot" style="background:var(--vrb-color)"></i>Vrb = V1 − V3</span>
+        </div>
+        <div class="scalenote">สเกล: วงนอก = <span class="vfull"></span> V, <span class="ifull"></span> A (แยกสเกลแรงดัน/กระแส)</div>
+        <div class="readout" id="readoutOrig"></div>
+      </div>
+
+      <div class="panel">
+        <h2>1.2 หลังแก้ไข (แก้แรงดัน + สมมติฐานการต่อสาย) <span class="tag hyp">CORRECTED</span></h2>
+        <div class="simbox">
+          <div class="presetrow">
+            <label style="margin:0; white-space:nowrap; color:var(--muted); font-size:11.5px;">Preset:</label>
+            <select id="presetSelect">
+              <option value="orig">ค่าเดิม (ไม่สมมติความผิดพลาดของ CT/VT เพิ่ม)</option>
+              <option value="swap180">สลับ Ir↔Ib แล้วกลับเฟส Ir 180°</option>
+              <option value="swap0">สลับ Ir↔Ib เฉยๆ (ไม่กลับเฟส)</option>
+              <option value="invR">กลับเฟส Ir อย่างเดียว (CT R กลับขั้ว)</option>
+              <option value="invB">กลับเฟส Ib อย่างเดียว (CT B กลับขั้ว)</option>
+              <option value="swapV">สลับแรงดัน V1↔V3 (VT ต่อสลับ)</option>
+              <option value="custom">กำหนดเอง (Custom)</option>
+            </select>
+            <button id="resetBtn" class="small">Reset</button>
+          </div>
+          <div class="simrow"><label>V (role R)</label>
+            <select id="vR_src"><option value="V1">V1 (Vry)</option><option value="V3">V3 (Vby)</option></select>
+            <input type="number" id="vR_off" value="0" step="15"></div>
+          <div class="simrow"><label>V (role B)</label>
+            <select id="vB_src"><option value="V1">V1 (Vry)</option><option value="V3">V3 (Vby)</option></select>
+            <input type="number" id="vB_off" value="0" step="15"></div>
+          <div class="simrow"><label>I (role R)</label>
+            <select id="iR_src"><option value="I1">I1 = Ir</option><option value="I3">I3 = Ib</option></select>
+            <input type="number" id="iR_off" value="0" step="15"></div>
+          <div class="simrow"><label>I (role B)</label>
+            <select id="iB_src"><option value="I1">I1 = Ir</option><option value="I3">I3 = Ib</option></select>
+            <input type="number" id="iB_off" value="0" step="15"></div>
+          <div class="hint">ใช้ต่อจากการแก้แรงดันด้านบน (V ที่แก้แล้วเป็น V1/V3 ที่ role เลือกใช้) ; ช่องขวา = มุมชดเชย (deg)</div>
+          <label class="check"><input type="checkbox" id="pinV" checked> ตรึง V(role R) ที่ 0° ในภาพ (หมุนทั้งภาพให้เทียบกับช่วงปกติได้ — ไม่กระทบค่าที่คำนวณ)</label>
+        </div>
+        <svg id="svgHyp" viewBox="0 0 360 360" style="margin-top:10px;"></svg>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--v-color)"></i>V(role R)</span>
+          <span><i class="dot" style="background:var(--v3-color)"></i>V(role B)</span>
+          <span><i class="dot" style="background:var(--i-color)"></i>I(role R)</span>
+          <span><i class="dot" style="background:var(--i3-color)"></i>I(role B)</span>
+          <span><i class="dot" style="background:var(--vrb-color)"></i>Vrb</span>
+        </div>
+        <div class="readout" id="readoutHyp"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>kW / kVAR รายวัน (วันนับตามเวลาเริ่มช่วง) <span><span class="tag orig" style="margin-right:4px;">เส้นทึบ = บันทึกเดิม</span><span class="tag hyp">เส้นประ = หลังแก้ไข</span></span></h2>
+      <div class="controls" style="margin-bottom:12px;">
+        <div class="grow">
+          <label>วันที่ (<span id="dayIdxLabel">0</span> / <span id="dayIdxMax">0</span>)</label>
+          <input type="range" id="daySlider" min="0" max="0" value="0" step="1">
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button id="dayPrevBtn">◀</button>
+          <button id="dayPlayBtn" class="primary">▶ Play</button>
+          <button id="dayNextBtn">▶</button>
+        </div>
+        <div class="timelabel" id="dayLabel">--</div>
+      </div>
+      <div class="chartgrid">
+        <div><p style="margin:0 0 4px; font-size:11px;">kW — R element / B element / Total</p><canvas id="dayPChart" height="90"></canvas></div>
+        <div><p style="margin:0 0 4px; font-size:11px;">kVAR (Q = Q_R + Q_B) — R element / B element / Total</p><canvas id="dayQChart" height="90"></canvas></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>เทียบ PF ที่คำนวณจากมุม กับ PF ที่มิเตอร์รายงาน <span class="tag orig">cos(Angle) vs PF</span></h2>
+      <p style="margin-top:0">PF จากมุม = <code>cos(Angle_L × π/180)</code> ต่อ element ; รวม = <code>|P| / √(P²+Q²)</code> (P, Q รวมสอง element จากมุม) เทียบกับ <code>PF1</code>, <code>PF3</code>, <code>PF_avg</code> ในไฟล์ — ใช้ค่าตามที่มิเตอร์วัดจริง (กรอบเดิม ยังไม่แก้แรงดัน) ; ยิ่ง MAE น้อยและ corr ใกล้ 1 ยิ่งตรง</p>
+      <div class="scroll" style="max-height:none"><table class="grid" id="pfCmpTable"></table></div>
+      <div class="rangerow" style="margin-top:14px">
+        <span>กราฟรายชั่วโมง เฉพาะแถว:</span>
+        <select id="cmpState"><option value="ok">ปกติ</option><option value="yopen">Y-open</option><option value="all">ทั้งหมด</option></select>
+        <span id="cmpCount"></span>
+      </div>
+      <canvas id="pfCmpChart" height="90"></canvas>
+    </div>
+
+    <div class="card">
+      <h2>สรุปพลังงาน ก่อน–หลังแก้ไข</h2>
+      <div class="rangerow">
+        <span>สรุปรายการ:</span>
+        <select id="aggGran"><option value="month">รายเดือน</option><option value="day">รายวัน</option></select>
+        <label class="check" style="margin:0"><input type="checkbox" id="aggSplit"> แยกนำเข้า(+)/ส่งออก(−)</label>
+        <button id="dlSummary" class="small">ดาวน์โหลด CSV สรุป</button>
+        <button id="dlInterval" class="small">ดาวน์โหลด CSV รายช่วง 15 นาที</button>
+      </div>
+      <div class="scroll"><table class="grid" id="aggTable"></table></div>
+      <p>kWh = Σ (P × ชั่วโมงต่อช่วง) ของแต่ละช่วง, kVARh = Σ (Q × ชั่วโมงต่อช่วง) ; นำเข้า = ช่วงที่ P (หรือ Q) เป็นบวก, ส่งออก = ช่วงที่เป็นลบ ; "รวม" = ผลรวมทั้งไฟล์ ; kW สูงสุด = ค่า P รวมสูงสุดของช่วง 15 นาที · แต่ละแถวนับเข้าวันที่/เดือนของ <b>เวลาเริ่มช่วง</b> (แถวเวลา 00:00 = ช่วงสุดท้ายของวันก่อนหน้า จึงอาจมีวัน/เดือนแรกที่มีแค่ 1 แถว)</p>
+    </div>
+
+    <div class="card">
+      <h2>ค่าเฉลี่ย Power Factor รายชั่วโมง (คำนวณสดตามการตั้งค่าปัจจุบัน)</h2>
+      <div class="rangerow">
+        <span>ช่วงวันที่:</span>
+        <select id="statFrom"></select> <span>ถึง</span> <select id="statTo"></select>
+        <span id="statCount"></span>
+      </div>
+      <canvas id="evChart" height="90"></canvas>
+      <p>ช่วงที่แรงดันผิดปกติ PF ของ R/B ที่มิเตอร์รายงานจะสลับ/เพี้ยน ; หลังแก้แรงดันควรได้รูปร่างรายชั่วโมงใกล้เคียงช่วงปกติ (เลือกช่วงวันที่เทียบกันได้) · ไม่นับแถวที่แรงดันหรือกระแสของ element ใดเป็น 0</p>
+    </div>
+
+    <div class="footer-note">
+      <b>หมายเหตุ:</b> U1 = Vry, U3 = Vby (Y/U2 เป็นจุดอ้างอิงร่วม) · มุมที่มิเตอร์รายงานแปลงเป็นมุม CCW ด้วย <code>(360 − ค่ารายงาน) mod 360</code> ; ∠U1 = (360 − AngleU1U2) (360 → 0°), ∠U3 = ∠U1 + (360 − AngleU1U3), ∠Ir = ∠U1 + (360 − Angle_L1), ∠Ib = ∠U3 + (360 − Angle_L3)<br>
+      <code>P_role = V_avg·I_avg·cos θ</code>, <code>Q_role = V_avg·I_avg·sin θ</code> (θ = มุมที่ I ล้าหลัง V) โดยค่าเริ่มต้น θ มาจาก <code>acos(PF*_avg)</code> + ควอดแรนต์ของ <code>Angle_L*</code> (เท่ากับสูตร <code>P_old</code>/<code>Q_old</code> ของ notebook), <code>P = P_R + P_B</code>, <code>Q = Q_R + Q_B</code> คูณ K/1000 → kW / kVAR ; เป็นค่าประมาณจากข้อมูลเฉลี่ย 15 นาที ไม่ใช่ค่าพลังงานที่ใช้คิดเงิน ต้องยืนยันหน้างาน (ตรวจสาย VT/CT จริง) ก่อนนำไปใช้
+    </div>
+  </div>
+</div>
+
+<script src="xlsx-reader.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
