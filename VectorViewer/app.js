@@ -437,6 +437,7 @@
        ${pfCell('PF(R)', h.R.pf)} ${pfCell('PF(B)', h.B.pf)}
        ${powerBlock(h, r => '(' + r + ')')}`;
     drawTimeline();
+    renderExplain(idx);
   }
 
   slider.addEventListener('input', () => render(+slider.value));
@@ -455,6 +456,128 @@
     if (playing) timer = setInterval(() => { if (!S.ds) return; let n = S.idx + step(); if (n > S.ds.n - 1) n = 0; render(n); }, 180);
     else clearInterval(timer);
   });
+
+  // ============================================================ อธิบายการแก้ Y-open ทีละขั้น (ภาพเวกเตอร์)
+  const EX = { CX: 180, CY: 180, W: 360 };
+  const exPt = (mag, ang, sc, ox, oy) => [ox + mag * sc * Math.cos(ang * Math.PI / 180), oy - mag * sc * Math.sin(ang * Math.PI / 180)];
+  function exArrow(x1, y1, x2, y2, color, w, dash) {
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    if (len < 0.5) return '';
+    const a = Math.atan2(y1 - y2, x2 - x1), L = Math.min(9, len * 0.5);
+    const h1 = [x2 - L * Math.cos(a - Math.PI / 7), y2 + L * Math.sin(a - Math.PI / 7)], h2 = [x2 - L * Math.cos(a + Math.PI / 7), y2 + L * Math.sin(a + Math.PI / 7)];
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${w}" stroke-linecap="round"${dash ? ' stroke-dasharray="5 4"' : ''}/>` +
+           `<polygon points="${x2},${y2} ${h1[0]},${h1[1]} ${h2[0]},${h2[1]}" fill="${color}"/>`;
+  }
+  const exText = (x, y, t, color, anchor) => `<text x="${x}" y="${y}" fill="${color || '#c9d4df'}" font-size="10.5" text-anchor="${anchor || 'middle'}" paint-order="stroke" stroke="#0e1319" stroke-width="3">${t}</text>`;
+  function exGrid() {
+    let g = '';
+    for (const r of [60, 120]) g += `<circle cx="${EX.CX}" cy="${EX.CY}" r="${r}" fill="none" stroke="#1c2733"/>`;
+    g += `<line x1="${EX.CX - 150}" y1="${EX.CY}" x2="${EX.CX + 150}" y2="${EX.CY}" stroke="#1c2733"/><line x1="${EX.CX}" y1="${EX.CY - 150}" x2="${EX.CX}" y2="${EX.CY + 150}" stroke="#1c2733"/>`;
+    return g + `<text x="${EX.CX + 154}" y="${EX.CY + 4}" fill="#4a5866" font-size="9" text-anchor="end">0°</text>`;
+  }
+  // เส้นโค้งมุมจาก a0 ไปยัง a1 (ทางสั้น) รัศมี r พร้อมป้าย
+  function exArc(a0, a1, r, color, label, dash) {
+    const d = E.wrap180(a1 - a0), pts = [];
+    for (let k = 0; k <= 24; k++) { const [x, y] = exPt(r, a0 + d * k / 24, 1, EX.CX, EX.CY); pts.push(x.toFixed(1) + ',' + y.toFixed(1)); }
+    const [lx, ly] = exPt(r + 12, a0 + d / 2, 1, EX.CX, EX.CY);
+    return `<polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.4"${dash ? ' stroke-dasharray="3 3"' : ''}/>` + exText(lx, ly + 3, label, color);
+  }
+  const exStep = (n, title, svg, cap) => `<div class="exstep"><h3>ขั้น ${n} — ${title}</h3><svg viewBox="0 0 360 360">${svg}</svg><p>${cap}</p></div>`;
+
+  function renderExplain(idx) {
+    const grid = $('exGrid'), msg = $('exMsg');
+    if (!S.ds || !S.rec) return;
+    const ds = S.ds;
+    if (!(S.cls[idx] === E.CLASS.YOPEN || S.mask[idx])) {
+      grid.innerHTML = '';
+      msg.hidden = false;
+      msg.innerHTML = `แถว ${esc(ds.tstr[idx])} เป็น "${E.CLASS_NAME[S.cls[idx]]}" — ไม่มีการแก้แรงดันให้อธิบาย ; เลือกแถวที่เป็น Y-open (แถบสถานะสีส้ม/ฟ้า) <button class="small" id="exJump">ไปแถว Y-open แรก</button>`;
+      const b = $('exJump');
+      if (b) b.onclick = () => { const k = S.cls.findIndex(c => c === E.CLASS.YOPEN); if (k >= 0) render(k); };
+      return;
+    }
+    msg.hidden = true;
+    const d = S.rec[idx], phi = S.corr.phi, comb = S.K / 1000;
+    const f = E.fixVoltage(d.v1m, d.v1a, d.v3m, d.v3a, S.corr, S.healthy);
+    const n = (x, k = 1) => (Math.round(x * 10 ** k) / 10 ** k).toString();
+    const lagOld1 = E.wrap180(d.v1a - d.i1a), lagOld3 = E.wrap180(d.v3a - d.i3a);
+    const lagNew1 = E.wrap180(f.v1a - d.i1a), lagNew3 = E.wrap180(f.v3a - d.i3a);
+    const CX = EX.CX, CY = EX.CY, I1 = d.i1m, I3 = d.i3m;
+    const IS = 105 / Math.max(I1, I3, 1e-9);
+    const cur = (ox, oy) => { const a = exPt(I1, d.i1a, IS, ox, oy), b = exPt(I3, d.i3a, IS, ox, oy); return exArrow(ox, oy, a[0], a[1], 'var(--i-color)', 2.2) + exArrow(ox, oy, b[0], b[1], 'var(--i3-color)', 2.2) + exText(a[0], a[1] - 6, 'Ir', '#ff7b7b') + exText(b[0], b[1] - 6, 'Ib', '#7ee787'); };
+    const out = [];
+
+    // ขั้น 1 : ค่าที่มิเตอร์วัดได้
+    {
+      const sc = 105 / Math.max(d.v1m, d.v3m);
+      const a = exPt(d.v1m, d.v1a, sc, CX, CY), b = exPt(d.v3m, d.v3a, sc, CX, CY);
+      let g = exGrid() + exArrow(CX, CY, a[0], a[1], 'var(--v-color)', 3) + exArrow(CX, CY, b[0], b[1], 'var(--v3-color)', 3) + cur(CX, CY);
+      g += exText(a[0] + (a[0] > CX ? -4 : 4), a[1] + 14, `U1′ ${n(d.v1m)} V`, '#fff', a[0] > CX ? 'end' : 'start') + exText(b[0] + (b[0] > CX ? -4 : 4), b[1] + 14, `U3′ ${n(d.v3m)} V`, '#ff8a3d', b[0] > CX ? 'end' : 'start');
+      out.push(exStep(1, 'สิ่งที่มิเตอร์วัดได้ (ผิด)', g,
+        `Y ขาด → U1′ และ U3′ เหลือ <b>${n(d.v1m)} / ${n(d.v3m)} V</b> (ควรเป็น ~113 V) และอยู่ <b>${n(E.norm360(d.v3a - d.v1a))}°</b> จากกัน (ควรเป็น ${phi}°) ; มิเตอร์ตั้ง U1′ เป็น 0° เสมอ`));
+    }
+    // ขั้น 2 : Vrb = U1' - U3'
+    {
+      const sc = 100 / Math.max(f.vrb, d.v1m, d.v3m);
+      const o = [CX - 20, CY + 40];
+      const a = exPt(d.v1m, d.v1a, sc, o[0], o[1]);                       // ปลาย U1'
+      const e = exPt(d.v3m, d.v3a + 180, sc, a[0], a[1]);                // จากปลาย U1' ลบ U3'
+      // Vrb วาดเป็นลูกศรขนานด้านข้างของโซ่ U1′ + (−U3′) เพื่อไม่ให้บังกัน (วิธีวาดการบวกเวกเตอร์มาตรฐาน)
+      const vx = e[0] - o[0], vy = e[1] - o[1], vl = Math.hypot(vx, vy) || 1, off = [-vy / vl * 22, vx / vl * 22];
+      const o2 = [o[0] + off[0], o[1] + off[1]], e2 = [e[0] + off[0], e[1] + off[1]];
+      let g = exGrid();
+      g += exArrow(o[0], o[1], a[0], a[1], 'var(--v-color)', 2.6) + exArrow(a[0], a[1], e[0], e[1], 'var(--v3-color)', 2.6);
+      g += `<line x1="${o[0]}" y1="${o[1]}" x2="${o2[0]}" y2="${o2[1]}" stroke="#5a6774" stroke-dasharray="2 3"/><line x1="${e[0]}" y1="${e[1]}" x2="${e2[0]}" y2="${e2[1]}" stroke="#5a6774" stroke-dasharray="2 3"/>`;
+      g += exArrow(o2[0], o2[1], e2[0], e2[1], 'var(--vrb-color)', 3.4);
+      g += exText((o[0] + a[0]) / 2, Math.min(o[1], a[1]) - 22, `U1′ ${n(d.v1m)} V`, '#fff') + exText((a[0] + e[0]) / 2, Math.min(a[1], e[1]) - 8, `−U3′ ${n(d.v3m)} V`, '#ff8a3d') + exText((o2[0] + e2[0]) / 2, Math.max(o2[1], e2[1]) + 18, `Vrb = ${n(f.vrb)} V`, '#c9d4df');
+      const near = Math.abs(E.wrap180(d.v3a + 180 - d.v1a)) < 15;                  // U1′ กับ −U3′ ชี้เกือบทิศเดียวกัน -> ต่อกันเป็นเส้นตรง
+      if (near) g += exText(CX, 318, 'U1′ กับ −U3′ ชี้ทิศเกือบเดียวกัน จึงต่อกันเป็นเส้นตรง', '#8b98a5') + exText(CX, 334, `${n(d.v1m)} + ${n(d.v3m)} ≈ ${n(f.vrb)} V`, '#8b98a5');
+      out.push(exStep(2, 'หา Vrb = U1′ − U3′', g,
+        `ต่อหัวลูกศร: U1′ แล้วต่อด้วย −U3′ ได้ <b>Vrb = ${n(f.vrb)} V ∠${n(f.argVrb)}°</b> ; จุดร่วมที่ลอยอยู่หักล้างกันหมดในการลบ จึง<b>ค่านี้ยังถูกต้อง</b>`));
+    }
+    // ขั้น 3 : สร้าง Vry, Vby จริง
+    {
+      const sc = 100 / Math.max(f.v1m, f.vrb);
+      const o = [CX - 40, CY + 50];
+      const a = exPt(f.v1m, f.v1a, sc, o[0], o[1]), b = exPt(f.v3m, f.v3a, sc, o[0], o[1]);
+      const e = exPt(f.v3m, f.v3a + 180, sc, a[0], a[1]);
+      let g = exGrid() + exArrow(o[0], o[1], exPt(d.v1m, d.v1a, sc, o[0], o[1])[0], exPt(d.v1m, d.v1a, sc, o[0], o[1])[1], '#5a6774', 1.2, true) + exArrow(o[0], o[1], exPt(d.v3m, d.v3a, sc, o[0], o[1])[0], exPt(d.v3m, d.v3a, sc, o[0], o[1])[1], '#5a6774', 1.2, true);
+      g += exArrow(o[0], o[1], exPt(f.vrb, f.argVrb, sc, o[0], o[1])[0], exPt(f.vrb, f.argVrb, sc, o[0], o[1])[1], 'var(--vrb-color)', 2.2, true);
+      g += exArrow(o[0], o[1], a[0], a[1], 'var(--v-color)', 3.4) + exArrow(o[0], o[1], b[0], b[1], 'var(--v3-color)', 3.4) + exArrow(a[0], a[1], e[0], e[1], 'var(--v3-color)', 1.6, true);
+      g += exArc(f.v1a, f.v3a, 34, '#c9d4df', `${phi}°`);
+      g += exText(a[0] + 4, a[1] + 14, `Vry ${n(f.v1m)} V ∠${n(f.v1a)}°`, '#fff', 'start') + exText(b[0], b[1] - 8, `Vby ∠${n(f.v3a)}°`, '#ff8a3d');
+      out.push(exStep(3, 'สร้างแรงดันจริงกลับ', g,
+        `สมมติสมดุล Vby นำ Vry <b>${phi}°</b> → Vrb = Vry − Vby ต้องเป็นสามเหลี่ยมด้านเท่า จึงได้ <b>|V| = |Vrb| = ${n(f.v1m)} V</b>, ∠Vry = ∠Vrb + 90° − ${phi / 2}° = <b>${n(f.v1a)}°</b>, ∠Vby = <b>${n(f.v3a)}°</b> (ลูกศรประเทา = U′ เดิม)`));
+    }
+    // ขั้น 4 : กระแสคงเดิม มุม (lag) เปลี่ยน
+    {
+      const sc = 100 / Math.max(f.v1m, d.v1m, d.v3m);
+      const A = (m, ang, c, w, dash) => { const p = exPt(m, ang, sc, CX, CY); return exArrow(CX, CY, p[0], p[1], c, w, dash); };
+      let g = exGrid() + A(d.v1m, d.v1a, '#7f8a96', 1.4, true) + A(d.v3m, d.v3a, '#7f8a96', 1.4, true) + A(f.v1m, f.v1a, 'var(--v-color)', 3) + A(f.v3m, f.v3a, 'var(--v3-color)', 3) + cur(CX, CY);
+      g += exArc(d.i1a, d.v1a, 40, '#8a97a4', `เดิม ${n(lagOld1, 0)}°`, true) + exArc(d.i1a, f.v1a, 62, '#ff7b7b', `ใหม่ ${n(lagNew1, 0)}°`);
+      g += exArc(d.i3a, d.v3a, 40, '#8a97a4', `เดิม ${n(lagOld3, 0)}°`, true) + exArc(d.i3a, f.v3a, 62, '#7ee787', `ใหม่ ${n(lagNew3, 0)}°`);
+      out.push(exStep(4, 'กระแสอยู่ที่เดิม — มุมเปลี่ยน', g,
+        `กระแสไม่ผิดจึงไม่ขยับ แต่แรงดันหมุนไป <b>R ${n(E.wrap180(f.v1a - d.v1a), 0)}°, B ${n(E.wrap180(f.v3a - d.v3a), 0)}°</b> → มุมระหว่าง V กับ I (lag, + = I ตามหลัง V) เปลี่ยน: <b>R ${n(lagOld1, 0)}° → ${n(lagNew1, 0)}°</b>, <b>B ${n(lagOld3, 0)}° → ${n(lagNew3, 0)}°</b> (เส้นประ = แรงดัน/มุมเดิม)`));
+    }
+    // ขั้น 5 : ผลกำลัง
+    {
+      const old = E.computeRecord(d, E.PRESETS.orig, comb);
+      const nu = E.computeRecord(Object.assign({}, d, { v1m: f.v1m, v1a: f.v1a, v3m: f.v3m, v3a: f.v3a }), E.PRESETS.orig, comb);
+      const rows = [['P R', old.R.P, nu.R.P], ['P B', old.B.P, nu.B.P], ['P รวม kW', old.P_tot, nu.P_tot], ['Q R', old.R.Q, nu.R.Q], ['Q B', old.B.Q, nu.B.Q], ['Q รวม kVAR', old.Q_tot, nu.Q_tot]];
+      const mx = Math.max(...rows.flatMap(r => [Math.abs(r[1]), Math.abs(r[2])]), 1e-9), x0 = 190, sc = 120 / mx;
+      let g = `<line x1="${x0}" y1="20" x2="${x0}" y2="340" stroke="#3a4552"/>`;
+      rows.forEach((r, k) => {
+        const y = 28 + k * 53, bar = (v, yy, c) => `<rect x="${v >= 0 ? x0 : x0 + v * sc}" y="${yy}" width="${Math.max(1, Math.abs(v) * sc)}" height="13" fill="${c}"/>` + exText(v >= 0 ? x0 + v * sc + 4 : x0 + v * sc - 4, yy + 11, n(v, 1), c, v >= 0 ? 'start' : 'end');
+        g += exText(8, y + 18, r[0], '#c9d4df', 'start') + bar(r[1], y, '#7f8a96') + bar(r[2], y + 18, '#5aa9ff');
+      });
+      g += `<rect x="8" y="346" width="9" height="9" fill="#7f8a96"/>` + exText(21, 354, 'ก่อนแก้', '#8b98a5', 'start') + `<rect x="80" y="346" width="9" height="9" fill="#5aa9ff"/>` + exText(93, 354, 'หลังแก้', '#8b98a5', 'start');
+      out.push(exStep(5, 'คำนวณกำลังใหม่', g,
+        `P = V·I·cos(lag), Q = V·I·sin(lag) ต่อ element แล้วรวม (K = ${S.K}) : <b>P ${n(old.P_tot, 1)} → ${n(nu.P_tot, 1)} kW</b>, <b>Q ${n(old.Q_tot, 1)} → ${n(nu.Q_tot, 1)} kVAR</b> ; ค่ารายช่วง 15 นาที × ${n(ds.intervalMin / 60, 2)} ชม. = kWh / kVARh ที่รวมในตารางสรุป`));
+    }
+    // ช่องที่ 6: สรุปสมมติฐาน
+    out.push(`<div class="exstep"><h3>สมมติฐานที่ใช้</h3><p style="margin-top:0">• ระบบแรงดันสมดุล: |Vry| = |Vby| = |Vrb| (หรือใช้ V เฉลี่ยของช่วงปกติ — เลือกในส่วนตั้งค่า)<br>• ลำดับเฟส R-Y-B: Vby นำ Vry <b>${phi}°</b> (ปรับได้)<br>• กระแสและมุมกระแสที่มิเตอร์วัดถูกต้อง (CT ไม่ได้รับผลจากสาย VT)<br>• แถวนี้ถูกจัดเป็น Y-open เพราะ ∠U1–U3 = ${n(E.norm360(d.v3a - d.v1a))}° ใกล้ ${S.corr.yCenter}° (±${S.corr.tolY}°)<br><br><b>ข้อจำกัด:</b> เป็นค่าประมาณ ต้องยืนยันหน้างานว่าสาย VT เฟส Y ขาดจริง</p></div>`);
+    grid.innerHTML = out.join('');
+  }
 
   // ============================================================ kW/kVAR รายวัน
   const daySlider = $('daySlider');
