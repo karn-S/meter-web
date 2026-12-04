@@ -14,8 +14,8 @@
     rec: null, cor0: null, recP: null, corP: null,
     iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
     preset: 'orig', cfg: clone(E.PRESETS.orig),
-    corr: E.sanitizeCorr(),
-    pfpStart: null, pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
+    corr: E.sanitizeCorr({ auto: false }),      // ไม่แก้ Y-open เอง : ผู้ใช้กดปุ่ม "แก้ Y-open" (มีป้ายเตือนเมื่อพบ Y-open ที่ยังไม่แก้)
+    pfpStart: null, pfpDay: 'all', pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
   };
 
   // ============================================================ ข้อความสถานะ
@@ -163,6 +163,27 @@
       `${E.CLASS_NAME[r.cls]}: ${ds.tstr[r.start]} → ${ds.tstr[r.end]} (${r.n.toLocaleString()} แถว)`);
     $('runsSummary').innerHTML = esc(t) + '<br>' + lines.map(esc).join('<br>') + (runs.length > 14 ? '<br>… (อีก ' + (runs.length - 14) + ' ช่วง)' : '');
     renderManualList();
+    renderYopenFixState(cnt[E.CLASS.YOPEN], fixed);
+  }
+  // ปุ่ม "แก้ Y-open" + ป้ายเตือนเมื่อมีแถว Y-open ที่ยังไม่ได้แก้
+  function renderYopenFixState(nYopen, nFixed) {
+    const ds = S.ds; let pending = 0, first = -1, last = -1;
+    const skipped = i => S.corr.manual.some(r => r.action === 'nofix' && ds.tmin[i] >= r.fromMin && ds.tmin[i] <= r.toMin);   // ผู้ใช้สั่ง "ไม่แก้" ช่วงนี้เอง ไม่ต้องเตือน
+    for (let i = 0; i < ds.n; i++) if (S.cls[i] === E.CLASS.YOPEN && !S.mask[i] && !skipped(i)) { pending++; if (first < 0) first = i; last = i; }
+    S.yopenPending = pending;
+    const btn = $('fixYopenBtn'), on = S.corr.auto;
+    btn.textContent = on ? 'ยกเลิกการแก้ Y-open' : (nYopen ? `แก้ Y-open (${nYopen.toLocaleString()} แถว)` : 'แก้ Y-open');
+    btn.classList.toggle('primary', !on);
+    btn.disabled = !on && !nYopen;
+    $('fixYopenState').textContent = on
+      ? `กำลังแก้แรงดัน ${nFixed.toLocaleString()} แถว (ภาพ 1.2 · สรุปพลังงาน · PF แต่ละเฟส ใช้ค่าที่แก้แล้ว)`
+      : (nYopen ? `ยังไม่ได้แก้ — พบ Y-open ${nYopen.toLocaleString()} แถว` : 'ไม่พบแถว Y-open ที่ตรวจพบ');
+    const warn = pending > 0 && !on;
+    $('yopenWarn').hidden = !warn;
+    const txt = `⚠ พบแถว Y-open ${pending.toLocaleString()} แถว (${ds.tstr[first]} → ${ds.tstr[last]}) ที่ยังไม่ได้แก้ — ค่า kW / kWh / PF ที่แสดงยังเป็นค่าที่มิเตอร์บันทึกเดิม กด "แก้ Y-open" เพื่อแก้แรงดัน (กดซ้ำเพื่อยกเลิกได้)`;
+    if (warn) $('yopenWarnText').textContent = txt;
+    const ep = $('energyPending'); ep.hidden = !warn;
+    if (warn) ep.textContent = `ยังไม่ได้แก้ Y-open ${pending.toLocaleString()} แถว — คอลัมน์ "หลังแก้ไข" จึงยังไม่รวมการแก้แรงดัน (กดปุ่ม "แก้ Y-open")`;
   }
   function renderManualList() {
     $('manList').innerHTML = S.corr.manual.map((r, k) =>
@@ -226,19 +247,22 @@
   function corrFromInputs() {
     const num = (id, def) => { const v = parseFloat($(id).value); return isFinite(v) ? v : def; };
     S.corr = E.sanitizeCorr({
-      auto: $('corrAuto').checked, phi: num('corrPhi', 60), tolOk: num('corrTolOk', 10),
+      auto: S.corr.auto, phi: num('corrPhi', 60), tolOk: num('corrTolOk', 10),
       yCenter: num('corrYCenter', 180), tolY: num('corrTolY', 20), magMode: $('corrMag').value, manual: S.corr.manual,
     });
     refreshCorrection();
   }
   function corrToInputs() {
     const c = S.corr;
-    $('corrAuto').checked = c.auto; $('corrPhi').value = c.phi; $('corrTolOk').value = c.tolOk;
+    $('corrPhi').value = c.phi; $('corrTolOk').value = c.tolOk;
     $('corrYCenter').value = c.yCenter; $('corrTolY').value = c.tolY; $('corrMag').value = c.magMode;
   }
-  ['corrAuto', 'corrPhi', 'corrTolOk', 'corrYCenter', 'corrTolY', 'corrMag'].forEach(id => {
+  ['corrPhi', 'corrTolOk', 'corrYCenter', 'corrTolY', 'corrMag'].forEach(id => {
     $(id).addEventListener('input', corrFromInputs); $(id).addEventListener('change', corrFromInputs);
   });
+  const toggleYopenFix = () => { if (!S.ds) return; S.corr.auto = !S.corr.auto; refreshCorrection(); };
+  $('fixYopenBtn').addEventListener('click', toggleYopenFix);
+  $('yopenWarnBtn').addEventListener('click', toggleYopenFix);
   $('phiFromData').addEventListener('click', () => {
     if (S.healthy && isFinite(S.healthy.sep)) { $('corrPhi').value = Math.round(S.healthy.sep * 10) / 10; corrFromInputs(); }
   });
@@ -648,28 +672,44 @@
   });
 
   // ============================================================ PF แต่ละเฟส เฉลี่ย 3 ช่วง
+  const PFP_DAY_NAME = { all: 'ทุกวัน', wd: 'วันธรรมดา', hol: 'วันหยุด' };
   const PFP_SETS = [['pre', '1 ก่อนพัง', '#4fd67a', []], ['raw', '2 หลังพัง (ดิบ)', '#ff5d5d', []], ['fix', '3 หลังพัง แก้แล้ว', '#5aa9ff', [5, 4]]];
   function renderPfPhases() {
     const ds = S.ds;
     $('pfpEst').textContent = ds.est === 'pfavg' ? 'PF*_avg + ควอดแรนต์จากมุม' : 'มุมขณะวัด';
-    let start = S.pfpStart == null ? S.mask.findIndex(m => m === 1) : ds.tmin.findIndex(t => t >= S.pfpStart);
-    if (S.pfpStart == null && start < 0) {
-      S.pfp = null;
-      $('pfpTable').innerHTML = ''; $('pfpHourTable').innerHTML = '';
-      $('pfpNote').textContent = 'ไม่พบแถว Y-open ที่ถูกแก้ — ระบุเวลาที่เริ่มพังเอง หรือเปิดการแก้อัตโนมัติ';
-      ['pfpChartR', 'pfpChartB'].forEach(id => { const c = $(id); c.getContext('2d').clearRect(0, 0, c.width, c.height); });
-      return;
-    }
+    let start;
+    if (S.pfpStart == null) {                      // อัตโนมัติ : แถว Y-open แถวแรก (แม้ยังไม่ได้กดแก้) หรือแถวแรกที่ถูกแก้ แล้วแต่อันไหนก่อน
+      const a = S.cls.findIndex(c => c === E.CLASS.YOPEN), b = S.mask.findIndex(m => m === 1);
+      start = a < 0 ? b : b < 0 ? a : Math.min(a, b);
+    } else start = ds.tmin.findIndex(t => t >= S.pfpStart);
+    // ไม่พบแถวที่ถูกแก้ (เช่นไฟล์ช่วงปกติทั้งไฟล์) -> นับทุกแถวเป็นช่วง "ก่อนพัง" แทนที่จะปล่อยการ์ดว่าง ; ใส่เวลาเองเพื่อแบ่ง 3 ช่วง
+    const noFail = S.pfpStart == null && start < 0;
     if (start < 0) start = ds.n;
-    $('pfpStart').value = E.fmtMin(ds.tmin[Math.min(start, ds.n - 1)]).replace(' ', 'T');
-    $('pfpNote').textContent = S.pfpStart == null ? 'อัตโนมัติ (แถวแรกที่ถูกแก้แรงดัน)' : 'กำหนดเอง';
-    const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start);
+    $('pfpStart').value = noFail ? '' : E.fmtMin(ds.tmin[Math.min(start, ds.n - 1)]).replace(' ', 'T');
+    $('pfpNote').textContent = noFail ? 'ไม่พบแถว Y-open — นับทุกแถวเป็นช่วง "ก่อนพัง" ; ระบุเวลาที่เริ่มพังเองเพื่อแบ่ง 3 ช่วง'
+      : (S.pfpStart == null ? 'อัตโนมัติ (แถว Y-open แถวแรก)' : 'กำหนดเอง')
+        + (S.mask.some(m => m === 1) ? '' : ' · ยังไม่ได้กด "แก้ Y-open" ช่วง 3 จึงเท่ากับช่วง 2');
+    const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start, E.dayFilter(ds, S.pfpDay));
+    r.mode = S.pfpDay;
+    const incl = E.dayFilter(ds, S.pfpDay);       // กราฟ 2 สูตร (PF_avg + ควอดแรนต์ / cos มุม) คำนวณคู่กัน ไม่ขึ้นกับสูตรที่เลือก
+    S.pfpBoth = { pfavg: E.pfByPhaseEst(ds, 'pfavg', S.iMode, S.mask, S.corr, S.healthy, start, incl),
+                  angle: E.pfByPhaseEst(ds, 'angle', S.iMode, S.mask, S.corr, S.healthy, start, incl) };
+    $('pfpGridAvg').hidden = !ds.hasPFavg;         // ไม่มี PF_avg -> สองสูตรเท่ากัน แสดงแถวเดียว
     const f = v => (isFinite(v) ? v.toFixed(3) : '-');
-    let h = '<thead><tr><th class="l" rowspan="2">ช่วง</th><th rowspan="2">แถว</th><th class="grp" colspan="2">R (PF1)</th><th class="grp" colspan="2">B (PF3)</th><th class="grp" colspan="2">PF_avg ที่รายงาน</th></tr>'
+    const note = [];
+    const miss = E.uncoveredHolidayYears(ds);
+    if (S.pfpDay !== 'all') {
+      const empty = PFP_SETS.filter(([k]) => !r[k].n).map(([, name]) => name);
+      if (empty.length) note.push(`ช่วง ${empty.join(', ')} ไม่มีแถวใน${PFP_DAY_NAME[S.pfpDay]}`);
+    }
+    if (S.pfpDay !== 'all' && miss.length) note.push(`ไม่มีรายการวันหยุดนักขัตฤกษ์ของปี ${miss.join(', ')} — นับเฉพาะเสาร์–อาทิตย์เป็นวันหยุด`);
+    $('pfpDayNote').textContent = note.length ? '⚠ ' + note.join(' ; ') : 'วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak';
+    $('pfpDayNote').style.color = note.length ? 'var(--warn)' : '';
+    let h = '<thead><tr><th class="l" rowspan="2">ช่วง</th><th rowspan="2">แถว</th><th rowspan="2">วัน</th><th class="grp" colspan="2">R (PF1)</th><th class="grp" colspan="2">B (PF3)</th><th class="grp" colspan="2">PF_avg ที่รายงาน</th></tr>'
       + '<tr><th>เฉลี่ยรายแถว</th><th>ถ่วงน้ำหนัก</th><th>เฉลี่ยรายแถว</th><th>ถ่วงน้ำหนัก</th><th>R</th><th>B</th></tr></thead><tbody>';
     for (const [k, name] of PFP_SETS) {
       const o = r[k];
-      h += `<tr><td>${name}</td><td>${o.n.toLocaleString()}</td><td>${f(o.R.s / o.n)}</td><td>${f(o.R.P / o.R.S)}</td><td>${f(o.B.s / o.n)}</td><td>${f(o.B.P / o.B.S)}</td>`
+      h += `<tr><td>${name}</td><td>${o.n.toLocaleString()}</td><td>${o.days.toLocaleString()}</td><td>${f(o.R.s / o.n)}</td><td>${f(o.R.P / o.R.S)}</td><td>${f(o.B.s / o.n)}</td><td>${f(o.B.P / o.B.S)}</td>`
         + (o.rep.n ? `<td>${f(o.rep.R / o.rep.n)}</td><td>${f(o.rep.B / o.rep.n)}</td>` : '<td>-</td><td>-</td>') + '</tr>';
     }
     $('pfpTable').innerHTML = h + '</tbody>';
@@ -683,10 +723,11 @@
     drawPfPhaseCharts();
   }
   function drawPfPhaseCharts() {
-    const r = S.pfp;
-    if (!r) return;
-    for (const [id, ph] of [['pfpChartR', 'R'], ['pfpChartB', 'B']]) {
-      const rows = [];
+    const both = S.pfpBoth;
+    if (!both) return;
+    const targets = [['pfpChartR', 'pfavg', 'R'], ['pfpChartB', 'pfavg', 'B'], ['pfpChartR2', 'angle', 'R'], ['pfpChartB2', 'angle', 'B']];
+    for (const [id, est, ph] of targets) {
+      const r = both[est], rows = [];
       for (let hr = 0; hr < 24; hr++) {
         const row = { hour: hr }; let any = false;
         for (const [k] of PFP_SETS) { const H = r[k].h[hr]; row[k] = H.n ? H[ph] / H.n : NaN; any = any || H.n > 0; }
@@ -700,6 +741,11 @@
     if (!S.ds || !isFinite(m)) return;
     S.pfpStart = m; renderPfPhases();
   });
+  document.querySelectorAll('input[name="pfpDay"]').forEach(el => el.addEventListener('change', () => {
+    if (!el.checked) return;
+    S.pfpDay = el.value;
+    if (S.ds) renderPfPhases();
+  }));
   $('pfpAuto').addEventListener('click', () => { S.pfpStart = null; if (S.ds) renderPfPhases(); });
   $('pfpCsv').addEventListener('click', () => {
     const r = S.pfp;
@@ -707,14 +753,19 @@
     const rows = [];
     for (let hr = 0; hr < 24; hr++) {
       const g = (k, ph) => r[k].h[hr].n ? r[k].h[hr][ph] / r[k].h[hr].n : '';
-      rows.push([hr, g('pre', 'R'), g('raw', 'R'), g('fix', 'R'), g('pre', 'B'), g('raw', 'B'), g('fix', 'B'), r.pre.h[hr].n, r.raw.h[hr].n]);
+      const ga = (k, ph) => { const H = S.pfpBoth && S.pfpBoth.angle[k].h[hr]; return H && H.n ? H[ph] / H.n : ''; };
+      rows.push([hr, g('pre', 'R'), g('raw', 'R'), g('fix', 'R'), g('pre', 'B'), g('raw', 'B'), g('fix', 'B'), r.pre.h[hr].n, r.raw.h[hr].n,
+        ga('pre', 'R'), ga('raw', 'R'), ga('fix', 'R'), ga('pre', 'B'), ga('raw', 'B'), ga('fix', 'B')]);
     }
     rows.push([]);
     for (const [k, name] of PFP_SETS) {
       const o = r[k];
-      rows.push([name, 'R เฉลี่ยรายแถว', o.R.s / o.n, 'R ถ่วงน้ำหนัก', o.R.P / o.R.S, 'B เฉลี่ยรายแถว', o.B.s / o.n, 'B ถ่วงน้ำหนัก', o.B.P / o.B.S, o.n]);
+      rows.push([name, 'R เฉลี่ยรายแถว', o.R.s / o.n, 'R ถ่วงน้ำหนัก', o.R.P / o.R.S, 'B เฉลี่ยรายแถว', o.B.s / o.n, 'B ถ่วงน้ำหนัก', o.B.P / o.B.S, o.n, o.days]);
     }
-    download(`${baseName()}_pf_by_phase.csv`, E.toCsv(['ชั่วโมง', 'R_ก่อนพัง', 'R_หลังพังดิบ', 'R_หลังพังแก้แล้ว', 'B_ก่อนพัง', 'B_หลังพังดิบ', 'B_หลังพังแก้แล้ว', 'n_ก่อน', 'n_หลัง'], rows));
+    const dayName = PFP_DAY_NAME[r.mode || 'all'];
+    download(`${baseName()}_pf_by_phase_${r.mode || 'all'}.csv`, E.toCsv(['ชั่วโมง', 'R_ก่อนพัง', 'R_หลังพังดิบ', 'R_หลังพังแก้แล้ว', 'B_ก่อนพัง', 'B_หลังพังดิบ', 'B_หลังพังแก้แล้ว', 'n_ก่อน', 'n_หลัง',
+      'cosมุม_R_ก่อนพัง', 'cosมุม_R_หลังพังดิบ', 'cosมุม_R_หลังพังแก้แล้ว', 'cosมุม_B_ก่อนพัง', 'cosมุม_B_หลังพังดิบ', 'cosมุม_B_หลังพังแก้แล้ว', 'วันที่นับ'],
+      rows.map((row, i) => (i < 24 ? row.concat([dayName]) : row))));
   });
 
   // ============================================================ สรุปพลังงาน

@@ -63,6 +63,11 @@
 
   <div id="app" hidden>
 
+    <div class="warnbar" id="yopenWarn" hidden>
+      <span id="yopenWarnText"></span>
+      <button class="small primary" id="yopenWarnBtn">แก้ Y-open</button>
+    </div>
+
     <div class="card" style="margin-top:0">
       <h2>ข้อมูลที่นำเข้า &amp; การจับคู่คอลัมน์ <span class="tag orig" id="fileTag"></span></h2>
       <p id="dsSummary"></p>
@@ -82,7 +87,10 @@
       </div>
       <p id="runsSummary"></p>
       <div class="corrbox">
-        <label class="check"><input type="checkbox" id="corrAuto" checked> แก้แรงดันอัตโนมัติสำหรับแถวที่ตรวจพบว่า VT เฟส Y ขาด (U1–U3 ≈ 180°)</label>
+        <div class="fixrow">
+          <button id="fixYopenBtn" class="primary" title="แก้แรงดันของทุกแถวที่ตรวจพบว่า VT เฟส Y ขาด (U1–U3 ≈ 180°) ; กดอีกครั้งเพื่อยกเลิก">แก้ Y-open</button>
+          <span id="fixYopenState"></span>
+        </div>
         <div class="fields">
           <div class="field"><label>∠Vby นำ Vry ปกติ (deg)</label><input type="number" id="corrPhi" value="60" step="0.1"></div>
           <div class="field"><label>ปกติ ± (deg)</label><input type="number" id="corrTolOk" value="10" step="1" min="0"></div>
@@ -249,14 +257,26 @@
       <div class="rangerow">
         <span>เวลาที่เริ่มพัง:</span>
         <input type="datetime-local" id="pfpStart">
-        <button id="pfpAuto" class="small" title="ใช้เวลาของแถวแรกที่ถูกแก้แรงดัน (Y-open)">อัตโนมัติ</button>
+        <button id="pfpAuto" class="small" title="ใช้เวลาของแถว Y-open แถวแรก (หรือแถวแรกที่ถูกแก้ ถ้าอยู่ก่อน)">อัตโนมัติ</button>
         <span id="pfpNote"></span>
         <button id="pfpCsv" class="small">ดาวน์โหลด CSV</button>
       </div>
+      <div class="rangerow" id="pfpDayRow">
+        <span>วันที่นับ:</span>
+        <label><input type="radio" name="pfpDay" value="all" checked> ทั้งหมด</label>
+        <label><input type="radio" name="pfpDay" value="wd"> วันธรรมดา</label>
+        <label><input type="radio" name="pfpDay" value="hol"> วันหยุด</label>
+        <span id="pfpDayNote" title="วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak (offpeak_holidays.txt) ; นับตามวันของเวลาเริ่มช่วง (แถว 00:00 นับเป็นวันก่อนหน้า)">วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak</span>
+      </div>
       <div class="scroll" style="max-height:none"><table class="grid" id="pfpTable"></table></div>
+      <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">กราฟรายชั่วโมงแสดง 2 สูตรพร้อมกัน (ไม่ขึ้นกับสูตร lag ที่เลือก) ; ตารางด้านบน/ตารางรายชั่วโมง/CSV ใช้สูตรที่เลือก</p>
+      <div class="chartgrid" id="pfpGridAvg">
+        <div><p style="margin:0 0 4px; font-size:11px;"><b id="pfpTitleR1">R element (PF1) — PF_avg ขนาด + ควอดแรนต์จากมุม (ค่าเริ่มต้น)</b></p><canvas id="pfpChartR" height="90"></canvas></div>
+        <div><p style="margin:0 0 4px; font-size:11px;"><b id="pfpTitleB1">B element (PF3) — PF_avg ขนาด + ควอดแรนต์จากมุม (ค่าเริ่มต้น)</b></p><canvas id="pfpChartB" height="90"></canvas></div>
+      </div>
       <div class="chartgrid" style="margin-top:14px">
-        <div><p style="margin:0 0 4px; font-size:11px;">R element (PF1) — PF เฉลี่ยรายชั่วโมง</p><canvas id="pfpChartR" height="90"></canvas></div>
-        <div><p style="margin:0 0 4px; font-size:11px;">B element (PF3) — PF เฉลี่ยรายชั่วโมง</p><canvas id="pfpChartB" height="90"></canvas></div>
+        <div><p style="margin:0 0 4px; font-size:11px;"><b>R element (PF1) — cos(Angle) ตรง ๆ</b></p><canvas id="pfpChartR2" height="90"></canvas></div>
+        <div><p style="margin:0 0 4px; font-size:11px;"><b>B element (PF3) — cos(Angle) ตรง ๆ</b></p><canvas id="pfpChartB2" height="90"></canvas></div>
       </div>
       <details style="margin-top:12px"><summary style="cursor:pointer; font-size:12px; color:var(--accent);">ตารางรายชั่วโมง</summary>
         <div class="scroll" style="max-height:420px; margin-top:8px"><table class="grid" id="pfpHourTable"></table></div>
@@ -265,6 +285,7 @@
 
     <div class="card">
       <h2>สรุปพลังงาน ก่อน–หลังแก้ไข</h2>
+      <div class="pendingnote" id="energyPending" hidden></div>
       <div class="rangerow">
         <span>สรุปรายการ:</span>
         <select id="aggGran"><option value="month">รายเดือน</option><option value="day">รายวัน</option></select>
