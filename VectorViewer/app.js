@@ -14,7 +14,7 @@
     rec: null, cor0: null, recP: null, corP: null,
     iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
     preset: 'orig', cfg: clone(E.PRESETS.orig),
-    corr: E.sanitizeCorr(),
+    corr: E.sanitizeCorr({ auto: false }),      // ไม่แก้ Y-open เอง : ผู้ใช้กดปุ่ม "แก้ Y-open" (มีป้ายเตือนเมื่อพบ Y-open ที่ยังไม่แก้)
     pfpStart: null, pfpDay: 'all', pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
   };
 
@@ -163,6 +163,27 @@
       `${E.CLASS_NAME[r.cls]}: ${ds.tstr[r.start]} → ${ds.tstr[r.end]} (${r.n.toLocaleString()} แถว)`);
     $('runsSummary').innerHTML = esc(t) + '<br>' + lines.map(esc).join('<br>') + (runs.length > 14 ? '<br>… (อีก ' + (runs.length - 14) + ' ช่วง)' : '');
     renderManualList();
+    renderYopenFixState(cnt[E.CLASS.YOPEN], fixed);
+  }
+  // ปุ่ม "แก้ Y-open" + ป้ายเตือนเมื่อมีแถว Y-open ที่ยังไม่ได้แก้
+  function renderYopenFixState(nYopen, nFixed) {
+    const ds = S.ds; let pending = 0, first = -1, last = -1;
+    const skipped = i => S.corr.manual.some(r => r.action === 'nofix' && ds.tmin[i] >= r.fromMin && ds.tmin[i] <= r.toMin);   // ผู้ใช้สั่ง "ไม่แก้" ช่วงนี้เอง ไม่ต้องเตือน
+    for (let i = 0; i < ds.n; i++) if (S.cls[i] === E.CLASS.YOPEN && !S.mask[i] && !skipped(i)) { pending++; if (first < 0) first = i; last = i; }
+    S.yopenPending = pending;
+    const btn = $('fixYopenBtn'), on = S.corr.auto;
+    btn.textContent = on ? 'ยกเลิกการแก้ Y-open' : (nYopen ? `แก้ Y-open (${nYopen.toLocaleString()} แถว)` : 'แก้ Y-open');
+    btn.classList.toggle('primary', !on);
+    btn.disabled = !on && !nYopen;
+    $('fixYopenState').textContent = on
+      ? `กำลังแก้แรงดัน ${nFixed.toLocaleString()} แถว (ภาพ 1.2 · สรุปพลังงาน · PF แต่ละเฟส ใช้ค่าที่แก้แล้ว)`
+      : (nYopen ? `ยังไม่ได้แก้ — พบ Y-open ${nYopen.toLocaleString()} แถว` : 'ไม่พบแถว Y-open ที่ตรวจพบ');
+    const warn = pending > 0 && !on;
+    $('yopenWarn').hidden = !warn;
+    const txt = `⚠ พบแถว Y-open ${pending.toLocaleString()} แถว (${ds.tstr[first]} → ${ds.tstr[last]}) ที่ยังไม่ได้แก้ — ค่า kW / kWh / PF ที่แสดงยังเป็นค่าที่มิเตอร์บันทึกเดิม กด "แก้ Y-open" เพื่อแก้แรงดัน (กดซ้ำเพื่อยกเลิกได้)`;
+    if (warn) $('yopenWarnText').textContent = txt;
+    const ep = $('energyPending'); ep.hidden = !warn;
+    if (warn) ep.textContent = `ยังไม่ได้แก้ Y-open ${pending.toLocaleString()} แถว — คอลัมน์ "หลังแก้ไข" จึงยังไม่รวมการแก้แรงดัน (กดปุ่ม "แก้ Y-open")`;
   }
   function renderManualList() {
     $('manList').innerHTML = S.corr.manual.map((r, k) =>
@@ -226,19 +247,22 @@
   function corrFromInputs() {
     const num = (id, def) => { const v = parseFloat($(id).value); return isFinite(v) ? v : def; };
     S.corr = E.sanitizeCorr({
-      auto: $('corrAuto').checked, phi: num('corrPhi', 60), tolOk: num('corrTolOk', 10),
+      auto: S.corr.auto, phi: num('corrPhi', 60), tolOk: num('corrTolOk', 10),
       yCenter: num('corrYCenter', 180), tolY: num('corrTolY', 20), magMode: $('corrMag').value, manual: S.corr.manual,
     });
     refreshCorrection();
   }
   function corrToInputs() {
     const c = S.corr;
-    $('corrAuto').checked = c.auto; $('corrPhi').value = c.phi; $('corrTolOk').value = c.tolOk;
+    $('corrPhi').value = c.phi; $('corrTolOk').value = c.tolOk;
     $('corrYCenter').value = c.yCenter; $('corrTolY').value = c.tolY; $('corrMag').value = c.magMode;
   }
-  ['corrAuto', 'corrPhi', 'corrTolOk', 'corrYCenter', 'corrTolY', 'corrMag'].forEach(id => {
+  ['corrPhi', 'corrTolOk', 'corrYCenter', 'corrTolY', 'corrMag'].forEach(id => {
     $(id).addEventListener('input', corrFromInputs); $(id).addEventListener('change', corrFromInputs);
   });
+  const toggleYopenFix = () => { if (!S.ds) return; S.corr.auto = !S.corr.auto; refreshCorrection(); };
+  $('fixYopenBtn').addEventListener('click', toggleYopenFix);
+  $('yopenWarnBtn').addEventListener('click', toggleYopenFix);
   $('phiFromData').addEventListener('click', () => {
     if (S.healthy && isFinite(S.healthy.sep)) { $('corrPhi').value = Math.round(S.healthy.sep * 10) / 10; corrFromInputs(); }
   });
@@ -653,13 +677,18 @@
   function renderPfPhases() {
     const ds = S.ds;
     $('pfpEst').textContent = ds.est === 'pfavg' ? 'PF*_avg + ควอดแรนต์จากมุม' : 'มุมขณะวัด';
-    let start = S.pfpStart == null ? S.mask.findIndex(m => m === 1) : ds.tmin.findIndex(t => t >= S.pfpStart);
+    let start;
+    if (S.pfpStart == null) {                      // อัตโนมัติ : แถว Y-open แถวแรก (แม้ยังไม่ได้กดแก้) หรือแถวแรกที่ถูกแก้ แล้วแต่อันไหนก่อน
+      const a = S.cls.findIndex(c => c === E.CLASS.YOPEN), b = S.mask.findIndex(m => m === 1);
+      start = a < 0 ? b : b < 0 ? a : Math.min(a, b);
+    } else start = ds.tmin.findIndex(t => t >= S.pfpStart);
     // ไม่พบแถวที่ถูกแก้ (เช่นไฟล์ช่วงปกติทั้งไฟล์) -> นับทุกแถวเป็นช่วง "ก่อนพัง" แทนที่จะปล่อยการ์ดว่าง ; ใส่เวลาเองเพื่อแบ่ง 3 ช่วง
     const noFail = S.pfpStart == null && start < 0;
     if (start < 0) start = ds.n;
     $('pfpStart').value = noFail ? '' : E.fmtMin(ds.tmin[Math.min(start, ds.n - 1)]).replace(' ', 'T');
-    $('pfpNote').textContent = noFail ? 'ไม่พบแถว Y-open ที่ถูกแก้ — นับทุกแถวเป็นช่วง "ก่อนพัง" ; ระบุเวลาที่เริ่มพังเองเพื่อแบ่ง 3 ช่วง'
-      : S.pfpStart == null ? 'อัตโนมัติ (แถวแรกที่ถูกแก้แรงดัน)' : 'กำหนดเอง';
+    $('pfpNote').textContent = noFail ? 'ไม่พบแถว Y-open — นับทุกแถวเป็นช่วง "ก่อนพัง" ; ระบุเวลาที่เริ่มพังเองเพื่อแบ่ง 3 ช่วง'
+      : (S.pfpStart == null ? 'อัตโนมัติ (แถว Y-open แถวแรก)' : 'กำหนดเอง')
+        + (S.mask.some(m => m === 1) ? '' : ' · ยังไม่ได้กด "แก้ Y-open" ช่วง 3 จึงเท่ากับช่วง 2');
     const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start, E.dayFilter(ds, S.pfpDay));
     r.mode = S.pfpDay;
     const incl = E.dayFilter(ds, S.pfpDay);       // กราฟ 2 สูตร (PF_avg + ควอดแรนต์ / cos มุม) คำนวณคู่กัน ไม่ขึ้นกับสูตรที่เลือก

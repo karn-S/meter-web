@@ -63,6 +63,11 @@
 
   <div id="app" hidden>
 
+    <div class="warnbar" id="yopenWarn" hidden>
+      <span id="yopenWarnText"></span>
+      <button class="small primary" id="yopenWarnBtn">แก้ Y-open</button>
+    </div>
+
     <div class="card" style="margin-top:0">
       <h2>ข้อมูลที่นำเข้า &amp; การจับคู่คอลัมน์ <span class="tag orig" id="fileTag"></span></h2>
       <p id="dsSummary"></p>
@@ -82,7 +87,10 @@
       </div>
       <p id="runsSummary"></p>
       <div class="corrbox">
-        <label class="check"><input type="checkbox" id="corrAuto" checked> แก้แรงดันอัตโนมัติสำหรับแถวที่ตรวจพบว่า VT เฟส Y ขาด (U1–U3 ≈ 180°)</label>
+        <div class="fixrow">
+          <button id="fixYopenBtn" class="primary" title="แก้แรงดันของทุกแถวที่ตรวจพบว่า VT เฟส Y ขาด (U1–U3 ≈ 180°) ; กดอีกครั้งเพื่อยกเลิก">แก้ Y-open</button>
+          <span id="fixYopenState"></span>
+        </div>
         <div class="fields">
           <div class="field"><label>∠Vby นำ Vry ปกติ (deg)</label><input type="number" id="corrPhi" value="60" step="0.1"></div>
           <div class="field"><label>ปกติ ± (deg)</label><input type="number" id="corrTolOk" value="10" step="1" min="0"></div>
@@ -249,7 +257,7 @@
       <div class="rangerow">
         <span>เวลาที่เริ่มพัง:</span>
         <input type="datetime-local" id="pfpStart">
-        <button id="pfpAuto" class="small" title="ใช้เวลาของแถวแรกที่ถูกแก้แรงดัน (Y-open)">อัตโนมัติ</button>
+        <button id="pfpAuto" class="small" title="ใช้เวลาของแถว Y-open แถวแรก (หรือแถวแรกที่ถูกแก้ ถ้าอยู่ก่อน)">อัตโนมัติ</button>
         <span id="pfpNote"></span>
         <button id="pfpCsv" class="small">ดาวน์โหลด CSV</button>
       </div>
@@ -277,6 +285,7 @@
 
     <div class="card">
       <h2>สรุปพลังงาน ก่อน–หลังแก้ไข</h2>
+      <div class="pendingnote" id="energyPending" hidden></div>
       <div class="rangerow">
         <span>สรุปรายการ:</span>
         <select id="aggGran"><option value="month">รายเดือน</option><option value="day">รายวัน</option></select>
