@@ -278,7 +278,9 @@
   //   rec/cor = ผลของ recordedSources / correctedSources (แถวที่ไม่ถูกแก้ cor[i] === rec[i])
   //   include(i) (ไม่บังคับ) = นับเฉพาะแถวที่คืนค่าจริง เช่น dayFilter(ds, 'wd'|'hol') ; ไม่ใส่ = ทุกแถว
   //   days = จำนวนวัน (ตาม ds.dayKey) ที่มีแถวถูกนับในช่วงนั้น
-  function pfByPhase(ds, rec, cor, startIdx, include) {
+  //   cfg (ไม่บังคับ) = สมมติฐานการต่อสาย (รูปแบบเดียวกับ PRESETS) ใช้กับ **ทุกช่วงและทุกแถว** เหมือนภาพ 1.2 ; ไม่ใส่ = PRESETS.orig (ตามที่บันทึก)
+  function pfByPhase(ds, rec, cor, startIdx, include, cfg) {
+    cfg = cfg || PRESETS.orig;
     const mk = () => ({ n: 0, days: new Set(), R: { s: 0, P: 0, S: 0 }, B: { s: 0, P: 0, S: 0 }, rep: { R: 0, B: 0, n: 0 },
                         h: Array.from({ length: 24 }, () => ({ n: 0, R: 0, B: 0 })) });
     const sets = { pre: mk(), raw: mk(), fix: mk() };
@@ -292,9 +294,9 @@
     for (let i = 0; i < ds.n; i++) {
       const d = rec[i];
       if (!(d.v1m > 0 && d.v3m > 0 && d.i1m > 0 && d.i3m > 0) || (include && !include(i))) continue;
-      const p = computeRecord(d, PRESETS.orig, 1);
+      const p = computeRecord(d, cfg, 1);
       if (i < startIdx) add(sets.pre, i, p);
-      else { add(sets.raw, i, p); add(sets.fix, i, cor[i] === d ? p : computeRecord(cor[i], PRESETS.orig, 1)); }
+      else { add(sets.raw, i, p); add(sets.fix, i, cor[i] === d ? p : computeRecord(cor[i], cfg, 1)); }
     }
     for (const k of Object.keys(sets)) sets[k].days = sets[k].days.size;
     return Object.assign({ startIdx }, sets);
@@ -303,11 +305,11 @@
   // pfByPhase ด้วยสูตร lag ที่กำหนด (est = 'pfavg' | 'angle') โดยไม่แตะ ds ; ใช้วาดกราฟทั้งสองสูตรพร้อมกัน
   //   mask/corr/healthy = ผลของ fixMask / ค่าตั้งการแก้ / healthyStats ที่หน้าเว็บใช้อยู่ (การจัดกลุ่มแถวไม่ขึ้นกับสูตร lag)
   //   ds ไม่มี PF_avg -> prepare บังคับเป็น 'angle' (ผลสองสูตรจึงเท่ากัน)
-  function pfByPhaseEst(ds, est, iMode, mask, corr, healthy, startIdx, include) {
+  function pfByPhaseEst(ds, est, iMode, mask, corr, healthy, startIdx, include, cfg) {
     const sh = Object.create(ds);              // สำเนาตื้น : prepare เขียน lag/มุมใหม่ลง sh เท่านั้น
     prepare(sh, est);
     const rec = recordedSources(sh, iMode);
-    return pfByPhase(sh, rec, correctedSources(rec, mask, corr, healthy), startIdx, include);
+    return pfByPhase(sh, rec, correctedSources(rec, mask, corr, healthy), startIdx, include, cfg);
   }
 
   // ------------------------------------------------------------------ วันธรรมดา / วันหยุด

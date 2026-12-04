@@ -15,7 +15,7 @@
     iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
     preset: 'orig', cfg: clone(E.PRESETS.orig),
     corr: E.sanitizeCorr({ auto: false }),      // ไม่แก้ Y-open เอง : ผู้ใช้กดปุ่ม "แก้ Y-open" (มีป้ายเตือนเมื่อพบ Y-open ที่ยังไม่แก้)
-    pfpStart: null, pfpDay: 'all', pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
+    pfpStart: null, pfpDay: 'all', pfpWiring: false, pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
   };
 
   // ============================================================ ข้อความสถานะ
@@ -175,6 +175,9 @@
     btn.textContent = on ? 'ยกเลิกการแก้ Y-open' : (nYopen ? `แก้ Y-open (${nYopen.toLocaleString()} แถว)` : 'แก้ Y-open');
     btn.classList.toggle('primary', !on);
     btn.disabled = !on && !nYopen;
+    const chk = $('fixYopenChk');
+    chk.checked = on; chk.disabled = !on && !nYopen;
+    $('fixYopenChkNote').textContent = on ? `(แก้อยู่ ${nFixed.toLocaleString()} แถว)` : (nYopen ? `(พบ ${nYopen.toLocaleString()} แถว ยังไม่ได้แก้)` : '(ไม่พบแถว Y-open)');
     $('fixYopenState').textContent = on
       ? `กำลังแก้แรงดัน ${nFixed.toLocaleString()} แถว (ภาพ 1.2 · สรุปพลังงาน · PF แต่ละเฟส ใช้ค่าที่แก้แล้ว)`
       : (nYopen ? `ยังไม่ได้แก้ — พบ Y-open ${nYopen.toLocaleString()} แถว` : 'ไม่พบแถว Y-open ที่ตรวจพบ');
@@ -262,6 +265,7 @@
   });
   const toggleYopenFix = () => { if (!S.ds) return; S.corr.auto = !S.corr.auto; refreshCorrection(); };
   $('fixYopenBtn').addEventListener('click', toggleYopenFix);
+  $('fixYopenChk').addEventListener('change', e => { if (!S.ds) { e.target.checked = false; return; } S.corr.auto = e.target.checked; refreshCorrection(); });
   $('yopenWarnBtn').addEventListener('click', toggleYopenFix);
   $('phiFromData').addEventListener('click', () => {
     if (S.healthy && isFinite(S.healthy.sep)) { $('corrPhi').value = Math.round(S.healthy.sep * 10) / 10; corrFromInputs(); }
@@ -689,11 +693,16 @@
     $('pfpNote').textContent = noFail ? 'ไม่พบแถว Y-open — นับทุกแถวเป็นช่วง "ก่อนพัง" ; ระบุเวลาที่เริ่มพังเองเพื่อแบ่ง 3 ช่วง'
       : (S.pfpStart == null ? 'อัตโนมัติ (แถว Y-open แถวแรก)' : 'กำหนดเอง')
         + (S.mask.some(m => m === 1) ? '' : ' · ยังไม่ได้กด "แก้ Y-open" ช่วง 3 จึงเท่ากับช่วง 2');
-    const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start, E.dayFilter(ds, S.pfpDay));
+    const wcfg = S.pfpWiring ? S.cfg : undefined;   // รวมสมมติฐานการต่อสายจากภาพ 1.2 (ใช้กับทุกช่วง) ; ปิด = ตามที่บันทึก
+    const presetName = $('presetSelect').selectedOptions[0].textContent;
+    $('pfpWiringNote').textContent = S.pfpWiring
+      ? (S.preset === 'orig' ? `ตอนนี้ preset = "ค่าเดิม" จึงไม่มีผล (เลือก preset ในภาพ 1.2)` : `ใช้กับทุกช่วง : ${presetName}`)
+      : 'ปิดอยู่ : ทุกช่วงใช้การต่อสายตามที่บันทึก (หลังแก้ = แก้แรงดัน Y-open อย่างเดียว)';
+    const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start, E.dayFilter(ds, S.pfpDay), wcfg);
     r.mode = S.pfpDay;
     const incl = E.dayFilter(ds, S.pfpDay);       // กราฟ 2 สูตร (PF_avg + ควอดแรนต์ / cos มุม) คำนวณคู่กัน ไม่ขึ้นกับสูตรที่เลือก
-    S.pfpBoth = { pfavg: E.pfByPhaseEst(ds, 'pfavg', S.iMode, S.mask, S.corr, S.healthy, start, incl),
-                  angle: E.pfByPhaseEst(ds, 'angle', S.iMode, S.mask, S.corr, S.healthy, start, incl) };
+    S.pfpBoth = { pfavg: E.pfByPhaseEst(ds, 'pfavg', S.iMode, S.mask, S.corr, S.healthy, start, incl, wcfg),
+                  angle: E.pfByPhaseEst(ds, 'angle', S.iMode, S.mask, S.corr, S.healthy, start, incl, wcfg) };
     $('pfpGridAvg').hidden = !ds.hasPFavg;         // ไม่มี PF_avg -> สองสูตรเท่ากัน แสดงแถวเดียว
     const f = v => (isFinite(v) ? v.toFixed(3) : '-');
     const note = [];
@@ -746,6 +755,7 @@
     S.pfpDay = el.value;
     if (S.ds) renderPfPhases();
   }));
+  $('pfpWiring').addEventListener('change', e => { S.pfpWiring = e.target.checked; if (S.ds) renderPfPhases(); });
   $('pfpAuto').addEventListener('click', () => { S.pfpStart = null; if (S.ds) renderPfPhases(); });
   $('pfpCsv').addEventListener('click', () => {
     const r = S.pfp;
@@ -762,10 +772,10 @@
       const o = r[k];
       rows.push([name, 'R เฉลี่ยรายแถว', o.R.s / o.n, 'R ถ่วงน้ำหนัก', o.R.P / o.R.S, 'B เฉลี่ยรายแถว', o.B.s / o.n, 'B ถ่วงน้ำหนัก', o.B.P / o.B.S, o.n, o.days]);
     }
-    const dayName = PFP_DAY_NAME[r.mode || 'all'];
+    const dayName = PFP_DAY_NAME[r.mode || 'all'], wiringName = S.pfpWiring ? $('presetSelect').selectedOptions[0].textContent : 'ตามที่บันทึก';
     download(`${baseName()}_pf_by_phase_${r.mode || 'all'}.csv`, E.toCsv(['ชั่วโมง', 'R_ก่อนพัง', 'R_หลังพังดิบ', 'R_หลังพังแก้แล้ว', 'B_ก่อนพัง', 'B_หลังพังดิบ', 'B_หลังพังแก้แล้ว', 'n_ก่อน', 'n_หลัง',
-      'cosมุม_R_ก่อนพัง', 'cosมุม_R_หลังพังดิบ', 'cosมุม_R_หลังพังแก้แล้ว', 'cosมุม_B_ก่อนพัง', 'cosมุม_B_หลังพังดิบ', 'cosมุม_B_หลังพังแก้แล้ว', 'วันที่นับ'],
-      rows.map((row, i) => (i < 24 ? row.concat([dayName]) : row))));
+      'cosมุม_R_ก่อนพัง', 'cosมุม_R_หลังพังดิบ', 'cosมุม_R_หลังพังแก้แล้ว', 'cosมุม_B_ก่อนพัง', 'cosมุม_B_หลังพังดิบ', 'cosมุม_B_หลังพังแก้แล้ว', 'วันที่นับ', 'การต่อสาย'],
+      rows.map((row, i) => (i < 24 ? row.concat([dayName, wiringName]) : row))));
   });
 
   // ============================================================ สรุปพลังงาน
