@@ -253,6 +253,13 @@
         <span id="pfpNote"></span>
         <button id="pfpCsv" class="small">ดาวน์โหลด CSV</button>
       </div>
+      <div class="rangerow" id="pfpDayRow">
+        <span>วันที่นับ:</span>
+        <label><input type="radio" name="pfpDay" value="all" checked> ทั้งหมด</label>
+        <label><input type="radio" name="pfpDay" value="wd"> วันธรรมดา</label>
+        <label><input type="radio" name="pfpDay" value="hol"> วันหยุด</label>
+        <span id="pfpDayNote" title="วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak (offpeak_holidays.txt) ; นับตามวันของเวลาเริ่มช่วง (แถว 00:00 นับเป็นวันก่อนหน้า)">วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak</span>
+      </div>
       <div class="scroll" style="max-height:none"><table class="grid" id="pfpTable"></table></div>
       <div class="chartgrid" style="margin-top:14px">
         <div><p style="margin:0 0 4px; font-size:11px;">R element (PF1) — PF เฉลี่ยรายชั่วโมง</p><canvas id="pfpChartR" height="90"></canvas></div>

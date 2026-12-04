@@ -276,12 +276,14 @@
   //   PF ต่อแถว = P/S ของ element = cos(lag) (มีเครื่องหมาย) ; นับเฉพาะแถวที่มีแรงดันและกระแสทั้งสองฝั่ง
   //   s = ผลรวม PF รายแถว (เฉลี่ยรายแถว = s/n) ; P, S = ผลรวมกำลัง/ความปรากฏ (ถ่วงน้ำหนัก = P/S) ; h[ชั่วโมง] = ค่ารวมรายชั่วโมง (ชั่วโมงของเวลาปลายช่วง)
   //   rec/cor = ผลของ recordedSources / correctedSources (แถวที่ไม่ถูกแก้ cor[i] === rec[i])
-  function pfByPhase(ds, rec, cor, startIdx) {
-    const mk = () => ({ n: 0, R: { s: 0, P: 0, S: 0 }, B: { s: 0, P: 0, S: 0 }, rep: { R: 0, B: 0, n: 0 },
+  //   include(i) (ไม่บังคับ) = นับเฉพาะแถวที่คืนค่าจริง เช่น dayFilter(ds, 'wd'|'hol') ; ไม่ใส่ = ทุกแถว
+  //   days = จำนวนวัน (ตาม ds.dayKey) ที่มีแถวถูกนับในช่วงนั้น
+  function pfByPhase(ds, rec, cor, startIdx, include) {
+    const mk = () => ({ n: 0, days: new Set(), R: { s: 0, P: 0, S: 0 }, B: { s: 0, P: 0, S: 0 }, rep: { R: 0, B: 0, n: 0 },
                         h: Array.from({ length: 24 }, () => ({ n: 0, R: 0, B: 0 })) });
     const sets = { pre: mk(), raw: mk(), fix: mk() };
     const add = (o, i, p) => {
-      o.n++;
+      o.n++; o.days.add(ds.dayKey[i]);
       o.R.s += p.R.pf; o.R.P += p.R.P; o.R.S += p.R.S; o.B.s += p.B.pf; o.B.P += p.B.P; o.B.S += p.B.S;
       if (isFinite(ds.pf1avg[i]) && isFinite(ds.pf3avg[i])) { o.rep.R += ds.pf1avg[i]; o.rep.B += ds.pf3avg[i]; o.rep.n++; }
       const H = o.h[parseInt(ds.tstr[i].slice(11, 13), 10)];
@@ -289,12 +291,43 @@
     };
     for (let i = 0; i < ds.n; i++) {
       const d = rec[i];
-      if (!(d.v1m > 0 && d.v3m > 0 && d.i1m > 0 && d.i3m > 0)) continue;
+      if (!(d.v1m > 0 && d.v3m > 0 && d.i1m > 0 && d.i3m > 0) || (include && !include(i))) continue;
       const p = computeRecord(d, PRESETS.orig, 1);
       if (i < startIdx) add(sets.pre, i, p);
       else { add(sets.raw, i, p); add(sets.fix, i, cor[i] === d ? p : computeRecord(cor[i], PRESETS.orig, 1)); }
     }
+    for (const k of Object.keys(sets)) sets[k].days = sets[k].days.size;
     return Object.assign({ startIdx }, sets);
+  }
+
+  // ------------------------------------------------------------------ วันธรรมดา / วันหยุด
+  // วันหยุด = เสาร์–อาทิตย์ + วันในรายการ OFF Peak ตลอดวัน (สำเนาของ CodeMEA/HESStorge_changeformat/offpeak_holidays.txt ;
+  //   เว็บเป็น static อ่านไฟล์ไม่ได้ จึงฝังไว้ที่นี่ — tests/web.test.cjs ตรวจว่าตรงกับไฟล์ txt) ; รูปแบบ 'ปี': 'MM-dd MM-dd …'
+  const HOLIDAY_SRC = {
+    2021: '01-01 02-12 02-26 04-06 04-12 04-13 04-14 04-15 05-01 05-04 05-26 06-03 07-24 07-25 07-28 08-12 09-24 10-13 10-23 12-05 12-10 12-31',
+    2022: '01-01 02-16 04-06 04-13 04-14 04-15 05-01 05-04 05-15 06-03 07-13 07-14 07-15 07-28 07-29 08-12 10-13 10-14 10-23 12-05 12-10 12-30 12-31',
+    2023: '01-01 03-06 04-06 04-13 04-14 04-15 05-01 05-04 06-03 07-28 08-01 08-02 08-12 10-13 10-23 12-05 12-10 12-31',
+    2024: '01-01 02-24 04-06 04-13 04-14 04-15 05-01 05-04 05-22 06-03 07-20 07-21 07-28 08-12 10-13 10-23 12-05 12-10 12-31',
+    2025: '01-01 02-12 04-06 04-13 04-14 04-15 05-01 05-04 05-11 06-03 07-10 07-11 07-28 08-12 10-13 10-23 12-05 12-10 12-31',
+    2026: '01-01 03-03 04-06 04-13 04-14 04-15 05-01 05-04 05-31 06-03 07-28 07-29 07-30 08-12 10-13 10-23 12-05 12-10 12-31',
+  };
+  const HOLIDAYS = new Set();
+  for (const y of Object.keys(HOLIDAY_SRC)) for (const md of HOLIDAY_SRC[y].split(' ')) HOLIDAYS.add(y + '-' + md);
+  const HOLIDAY_YEARS = Object.keys(HOLIDAY_SRC).map(Number);
+  const weekdayOf = dayKey => new Date(dayKey + 'T00:00:00Z').getUTCDay();   // 0 = อาทิตย์ … 6 = เสาร์
+  const isHoliday = dayKey => { const w = weekdayOf(dayKey); return w === 0 || w === 6 || HOLIDAYS.has(dayKey); };
+  // ปีในข้อมูลที่ไม่มีรายการวันหยุดนักขัตฤกษ์ (วันเหล่านั้นจะรู้เฉพาะเสาร์–อาทิตย์)
+  const uncoveredHolidayYears = ds => [...new Set(ds.dayKeys.map(k => +k.slice(0, 4)))].filter(y => !HOLIDAY_YEARS.includes(y));
+  // mode : 'all' -> undefined (ไม่กรอง) ; 'wd' -> เฉพาะวันธรรมดา ; 'hol' -> เฉพาะวันหยุด ; นับตามวันของ "เวลาเริ่มช่วง" (ds.dayKey)
+  function dayFilter(ds, mode) {
+    if (mode !== 'wd' && mode !== 'hol') return undefined;
+    const want = mode === 'hol', cache = new Map();
+    return i => {
+      const k = ds.dayKey[i];
+      let h = cache.get(k);
+      if (h === undefined) { h = isHoliday(k); cache.set(k, h); }
+      return h === want;
+    };
   }
 
   // ดึง K จากสูตรของ PQCAL_EX เช่น "=C2*E2*J2*P2/1000*1000.0" ; formulas = {ชื่อคอลัมน์: ข้อความสูตร}
@@ -562,6 +595,7 @@
     FIELDS, CLASS, CLASS_NAME, DEFAULT_CORR, PRESETS,
     norm360, wrap180, vecang, parseTime, fmtMin, fmtDay,
     mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, detectK,
+    HOLIDAYS, HOLIDAY_YEARS, isHoliday, dayFilter, uncoveredHolidayYears,
     classify, healthyStats, fixMask, fixVoltage, recordedSources, correctedSources,
     computeRole, computeRecord, aggregate, netKwh, netKvarh, runs,
     toCsv, intervalCsv, summaryCsv, niceCeiling, niceRound, percentile, autoCurrentScale, sanitizeCorr,

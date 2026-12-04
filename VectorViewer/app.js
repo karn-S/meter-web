@@ -15,7 +15,7 @@
     iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
     preset: 'orig', cfg: clone(E.PRESETS.orig),
     corr: E.sanitizeCorr(),
-    pfpStart: null, pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
+    pfpStart: null, pfpDay: 'all', pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
   };
 
   // ============================================================ ข้อความสถานะ
@@ -648,6 +648,7 @@
   });
 
   // ============================================================ PF แต่ละเฟส เฉลี่ย 3 ช่วง
+  const PFP_DAY_NAME = { all: 'ทุกวัน', wd: 'วันธรรมดา', hol: 'วันหยุด' };
   const PFP_SETS = [['pre', '1 ก่อนพัง', '#4fd67a', []], ['raw', '2 หลังพัง (ดิบ)', '#ff5d5d', []], ['fix', '3 หลังพัง แก้แล้ว', '#5aa9ff', [5, 4]]];
   function renderPfPhases() {
     const ds = S.ds;
@@ -663,13 +664,23 @@
     if (start < 0) start = ds.n;
     $('pfpStart').value = E.fmtMin(ds.tmin[Math.min(start, ds.n - 1)]).replace(' ', 'T');
     $('pfpNote').textContent = S.pfpStart == null ? 'อัตโนมัติ (แถวแรกที่ถูกแก้แรงดัน)' : 'กำหนดเอง';
-    const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start);
+    const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start, E.dayFilter(ds, S.pfpDay));
+    r.mode = S.pfpDay;
     const f = v => (isFinite(v) ? v.toFixed(3) : '-');
-    let h = '<thead><tr><th class="l" rowspan="2">ช่วง</th><th rowspan="2">แถว</th><th class="grp" colspan="2">R (PF1)</th><th class="grp" colspan="2">B (PF3)</th><th class="grp" colspan="2">PF_avg ที่รายงาน</th></tr>'
+    const note = [];
+    const miss = E.uncoveredHolidayYears(ds);
+    if (S.pfpDay !== 'all') {
+      const empty = PFP_SETS.filter(([k]) => !r[k].n).map(([, name]) => name);
+      if (empty.length) note.push(`ช่วง ${empty.join(', ')} ไม่มีแถวใน${PFP_DAY_NAME[S.pfpDay]}`);
+    }
+    if (S.pfpDay !== 'all' && miss.length) note.push(`ไม่มีรายการวันหยุดนักขัตฤกษ์ของปี ${miss.join(', ')} — นับเฉพาะเสาร์–อาทิตย์เป็นวันหยุด`);
+    $('pfpDayNote').textContent = note.length ? '⚠ ' + note.join(' ; ') : 'วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak';
+    $('pfpDayNote').style.color = note.length ? 'var(--warn)' : '';
+    let h = '<thead><tr><th class="l" rowspan="2">ช่วง</th><th rowspan="2">แถว</th><th rowspan="2">วัน</th><th class="grp" colspan="2">R (PF1)</th><th class="grp" colspan="2">B (PF3)</th><th class="grp" colspan="2">PF_avg ที่รายงาน</th></tr>'
       + '<tr><th>เฉลี่ยรายแถว</th><th>ถ่วงน้ำหนัก</th><th>เฉลี่ยรายแถว</th><th>ถ่วงน้ำหนัก</th><th>R</th><th>B</th></tr></thead><tbody>';
     for (const [k, name] of PFP_SETS) {
       const o = r[k];
-      h += `<tr><td>${name}</td><td>${o.n.toLocaleString()}</td><td>${f(o.R.s / o.n)}</td><td>${f(o.R.P / o.R.S)}</td><td>${f(o.B.s / o.n)}</td><td>${f(o.B.P / o.B.S)}</td>`
+      h += `<tr><td>${name}</td><td>${o.n.toLocaleString()}</td><td>${o.days.toLocaleString()}</td><td>${f(o.R.s / o.n)}</td><td>${f(o.R.P / o.R.S)}</td><td>${f(o.B.s / o.n)}</td><td>${f(o.B.P / o.B.S)}</td>`
         + (o.rep.n ? `<td>${f(o.rep.R / o.rep.n)}</td><td>${f(o.rep.B / o.rep.n)}</td>` : '<td>-</td><td>-</td>') + '</tr>';
     }
     $('pfpTable').innerHTML = h + '</tbody>';
@@ -700,6 +711,11 @@
     if (!S.ds || !isFinite(m)) return;
     S.pfpStart = m; renderPfPhases();
   });
+  document.querySelectorAll('input[name="pfpDay"]').forEach(el => el.addEventListener('change', () => {
+    if (!el.checked) return;
+    S.pfpDay = el.value;
+    if (S.ds) renderPfPhases();
+  }));
   $('pfpAuto').addEventListener('click', () => { S.pfpStart = null; if (S.ds) renderPfPhases(); });
   $('pfpCsv').addEventListener('click', () => {
     const r = S.pfp;
@@ -712,9 +728,11 @@
     rows.push([]);
     for (const [k, name] of PFP_SETS) {
       const o = r[k];
-      rows.push([name, 'R เฉลี่ยรายแถว', o.R.s / o.n, 'R ถ่วงน้ำหนัก', o.R.P / o.R.S, 'B เฉลี่ยรายแถว', o.B.s / o.n, 'B ถ่วงน้ำหนัก', o.B.P / o.B.S, o.n]);
+      rows.push([name, 'R เฉลี่ยรายแถว', o.R.s / o.n, 'R ถ่วงน้ำหนัก', o.R.P / o.R.S, 'B เฉลี่ยรายแถว', o.B.s / o.n, 'B ถ่วงน้ำหนัก', o.B.P / o.B.S, o.n, o.days]);
     }
-    download(`${baseName()}_pf_by_phase.csv`, E.toCsv(['ชั่วโมง', 'R_ก่อนพัง', 'R_หลังพังดิบ', 'R_หลังพังแก้แล้ว', 'B_ก่อนพัง', 'B_หลังพังดิบ', 'B_หลังพังแก้แล้ว', 'n_ก่อน', 'n_หลัง'], rows));
+    const dayName = PFP_DAY_NAME[r.mode || 'all'];
+    download(`${baseName()}_pf_by_phase_${r.mode || 'all'}.csv`, E.toCsv(['ชั่วโมง', 'R_ก่อนพัง', 'R_หลังพังดิบ', 'R_หลังพังแก้แล้ว', 'B_ก่อนพัง', 'B_หลังพังดิบ', 'B_หลังพังแก้แล้ว', 'n_ก่อน', 'n_หลัง', 'วันที่นับ'],
+      rows.map((row, i) => (i < 24 ? row.concat([dayName]) : row))));
   });
 
   // ============================================================ สรุปพลังงาน
