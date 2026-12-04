@@ -256,7 +256,7 @@
 
     <div class="card" id="pfPhaseCard">
       <h2>PF แต่ละเฟส เฉลี่ย 3 ช่วง <span class="tag hyp">ก่อนพัง / หลังพัง / หลังพังแก้แล้ว</span></h2>
-      <p style="margin-top:0">PF ต่อ element (R = PF1, B = PF3) = <code>cos(lag)</code> ตามสูตร lag ที่เลือกด้านบน (<span id="pfpEst">-</span>) ; "หลังพังแก้แล้ว" แก้เฉพาะแรงดัน Y-open (ไม่รวมสมมติฐานการต่อสาย) ; นับเฉพาะแถวที่มีแรงดันและกระแส ; <b>เฉลี่ยรายแถว</b> = ค่าเฉลี่ยของ PF แต่ละแถว, <b>ถ่วงน้ำหนัก</b> = ΣP / ΣS (ตามกำลัง)</p>
+      <p style="margin-top:0">PF ต่อ element (R = PF1, B = PF3) = <code>cos(lag)</code> ตามสูตร lag ที่เลือกด้านบน (<span id="pfpEst">-</span>) ; "หลังพังแก้แล้ว" แก้เฉพาะแรงดัน Y-open (ติ๊ก "รวมสมมติฐานการต่อสาย" ด้านล่างเพื่อใช้ preset จากภาพ 1.2 กับทุกช่วง) ; นับเฉพาะแถวที่มีแรงดันและกระแส ; <b>เฉลี่ยรายแถว</b> = ค่าเฉลี่ยของ PF แต่ละแถว, <b>ถ่วงน้ำหนัก</b> = ΣP / ΣS (ตามกำลัง)</p>
       <div class="rangerow">
         <span>เวลาที่เริ่มพัง:</span>
         <input type="datetime-local" id="pfpStart">
@@ -270,6 +270,10 @@
         <label><input type="radio" name="pfpDay" value="wd"> วันธรรมดา</label>
         <label><input type="radio" name="pfpDay" value="hol"> วันหยุด</label>
         <span id="pfpDayNote" title="วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak (offpeak_holidays.txt) ; นับตามวันของเวลาเริ่มช่วง (แถว 00:00 นับเป็นวันก่อนหน้า)">วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak</span>
+      </div>
+      <div class="rangerow" id="pfpWiringRow">
+        <label class="check"><input type="checkbox" id="pfpWiring"> รวมสมมติฐานการต่อสาย (CT/VT) จากภาพ 1.2 ในการ์ดนี้</label>
+        <span id="pfpWiringNote"></span>
       </div>
       <div class="scroll" style="max-height:none"><table class="grid" id="pfpTable"></table></div>
       <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">กราฟรายชั่วโมงแสดง 2 สูตรพร้อมกัน (ไม่ขึ้นกับสูตร lag ที่เลือก) ; ตารางด้านบน/ตารางรายชั่วโมง/CSV ใช้สูตรที่เลือก</p>
