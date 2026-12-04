@@ -175,6 +175,9 @@
     btn.textContent = on ? 'ยกเลิกการแก้ Y-open' : (nYopen ? `แก้ Y-open (${nYopen.toLocaleString()} แถว)` : 'แก้ Y-open');
     btn.classList.toggle('primary', !on);
     btn.disabled = !on && !nYopen;
+    const chk = $('fixYopenChk');
+    chk.checked = on; chk.disabled = !on && !nYopen;
+    $('fixYopenChkNote').textContent = on ? `(แก้อยู่ ${nFixed.toLocaleString()} แถว)` : (nYopen ? `(พบ ${nYopen.toLocaleString()} แถว ยังไม่ได้แก้)` : '(ไม่พบแถว Y-open)');
     $('fixYopenState').textContent = on
       ? `กำลังแก้แรงดัน ${nFixed.toLocaleString()} แถว (ภาพ 1.2 · สรุปพลังงาน · PF แต่ละเฟส ใช้ค่าที่แก้แล้ว)`
       : (nYopen ? `ยังไม่ได้แก้ — พบ Y-open ${nYopen.toLocaleString()} แถว` : 'ไม่พบแถว Y-open ที่ตรวจพบ');
@@ -262,6 +265,7 @@
   });
   const toggleYopenFix = () => { if (!S.ds) return; S.corr.auto = !S.corr.auto; refreshCorrection(); };
   $('fixYopenBtn').addEventListener('click', toggleYopenFix);
+  $('fixYopenChk').addEventListener('change', e => { if (!S.ds) { e.target.checked = false; return; } S.corr.auto = e.target.checked; refreshCorrection(); });
   $('yopenWarnBtn').addEventListener('click', toggleYopenFix);
   $('phiFromData').addEventListener('click', () => {
     if (S.healthy && isFinite(S.healthy.sep)) { $('corrPhi').value = Math.round(S.healthy.sep * 10) / 10; corrFromInputs(); }
