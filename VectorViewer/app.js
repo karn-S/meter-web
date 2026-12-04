@@ -15,7 +15,7 @@
     iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
     preset: 'orig', cfg: clone(E.PRESETS.orig),
     corr: E.sanitizeCorr(),
-    vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
+    pfpStart: null, pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
   };
 
   // ============================================================ ข้อความสถานะ
@@ -114,7 +114,7 @@
   function refreshCorrection() { if (!S.ds) return; stageCorrection(); stagePower(); renderAll(); }
   function refreshPower() { if (!S.ds) return; stagePower(); renderAll(); }
   function renderAll() {
-    renderCorrSummary(); buildTimelineBase(); render(S.idx); renderDayCharts(); renderPfCompare(); renderEnergy(); drawEvChart();
+    renderCorrSummary(); buildTimelineBase(); render(S.idx); renderDayCharts(); renderPfCompare(); renderPfPhases(); renderEnergy(); drawEvChart();
   }
 
   // ============================================================ ตารางจับคู่คอลัมน์
@@ -647,6 +647,76 @@
     else clearInterval(dayTimer);
   });
 
+  // ============================================================ PF แต่ละเฟส เฉลี่ย 3 ช่วง
+  const PFP_SETS = [['pre', '1 ก่อนพัง', '#4fd67a', []], ['raw', '2 หลังพัง (ดิบ)', '#ff5d5d', []], ['fix', '3 หลังพัง แก้แล้ว', '#5aa9ff', [5, 4]]];
+  function renderPfPhases() {
+    const ds = S.ds;
+    $('pfpEst').textContent = ds.est === 'pfavg' ? 'PF*_avg + ควอดแรนต์จากมุม' : 'มุมขณะวัด';
+    let start = S.pfpStart == null ? S.mask.findIndex(m => m === 1) : ds.tmin.findIndex(t => t >= S.pfpStart);
+    if (S.pfpStart == null && start < 0) {
+      S.pfp = null;
+      $('pfpTable').innerHTML = ''; $('pfpHourTable').innerHTML = '';
+      $('pfpNote').textContent = 'ไม่พบแถว Y-open ที่ถูกแก้ — ระบุเวลาที่เริ่มพังเอง หรือเปิดการแก้อัตโนมัติ';
+      ['pfpChartR', 'pfpChartB'].forEach(id => { const c = $(id); c.getContext('2d').clearRect(0, 0, c.width, c.height); });
+      return;
+    }
+    if (start < 0) start = ds.n;
+    $('pfpStart').value = E.fmtMin(ds.tmin[Math.min(start, ds.n - 1)]).replace(' ', 'T');
+    $('pfpNote').textContent = S.pfpStart == null ? 'อัตโนมัติ (แถวแรกที่ถูกแก้แรงดัน)' : 'กำหนดเอง';
+    const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start);
+    const f = v => (isFinite(v) ? v.toFixed(3) : '-');
+    let h = '<thead><tr><th class="l" rowspan="2">ช่วง</th><th rowspan="2">แถว</th><th class="grp" colspan="2">R (PF1)</th><th class="grp" colspan="2">B (PF3)</th><th class="grp" colspan="2">PF_avg ที่รายงาน</th></tr>'
+      + '<tr><th>เฉลี่ยรายแถว</th><th>ถ่วงน้ำหนัก</th><th>เฉลี่ยรายแถว</th><th>ถ่วงน้ำหนัก</th><th>R</th><th>B</th></tr></thead><tbody>';
+    for (const [k, name] of PFP_SETS) {
+      const o = r[k];
+      h += `<tr><td>${name}</td><td>${o.n.toLocaleString()}</td><td>${f(o.R.s / o.n)}</td><td>${f(o.R.P / o.R.S)}</td><td>${f(o.B.s / o.n)}</td><td>${f(o.B.P / o.B.S)}</td>`
+        + (o.rep.n ? `<td>${f(o.rep.R / o.rep.n)}</td><td>${f(o.rep.B / o.rep.n)}</td>` : '<td>-</td><td>-</td>') + '</tr>';
+    }
+    $('pfpTable').innerHTML = h + '</tbody>';
+    let t = '<thead><tr><th>ชั่วโมง</th><th class="grp" colspan="3">R (PF1)</th><th class="grp" colspan="3">B (PF3)</th><th>แถว ก่อน/หลัง</th></tr><tr><th></th>'
+      + ['ก่อนพัง', 'หลังพังดิบ', 'หลังพังแก้แล้ว'].map(x => `<th>${x}</th>`).join('').repeat(2) + '<th></th></tr></thead><tbody>';
+    for (let hr = 0; hr < 24; hr++) {
+      const hv = (k, ph) => r[k].h[hr].n ? f(r[k].h[hr][ph] / r[k].h[hr].n) : '-';
+      t += `<tr><td>${String(hr).padStart(2, '0')}:00</td>` + ['R', 'B'].map(ph => ['pre', 'raw', 'fix'].map(k => `<td>${hv(k, ph)}</td>`).join('')).join('') + `<td>${r.pre.h[hr].n}/${r.raw.h[hr].n}</td></tr>`;
+    }
+    $('pfpHourTable').innerHTML = t + '</tbody>';
+    drawPfPhaseCharts();
+  }
+  function drawPfPhaseCharts() {
+    const r = S.pfp;
+    if (!r) return;
+    for (const [id, ph] of [['pfpChartR', 'R'], ['pfpChartB', 'B']]) {
+      const rows = [];
+      for (let hr = 0; hr < 24; hr++) {
+        const row = { hour: hr }; let any = false;
+        for (const [k] of PFP_SETS) { const H = r[k].h[hr]; row[k] = H.n ? H[ph] / H.n : NaN; any = any || H.n > 0; }
+        if (any) rows.push(row);
+      }
+      hourlyPfChart($(id), rows, PFP_SETS.map(([k, name, color, dash]) => ({ k, color, dash, label: name })));
+    }
+  }
+  $('pfpStart').addEventListener('change', () => {
+    const m = E.parseTime($('pfpStart').value);
+    if (!S.ds || !isFinite(m)) return;
+    S.pfpStart = m; renderPfPhases();
+  });
+  $('pfpAuto').addEventListener('click', () => { S.pfpStart = null; if (S.ds) renderPfPhases(); });
+  $('pfpCsv').addEventListener('click', () => {
+    const r = S.pfp;
+    if (!r) return;
+    const rows = [];
+    for (let hr = 0; hr < 24; hr++) {
+      const g = (k, ph) => r[k].h[hr].n ? r[k].h[hr][ph] / r[k].h[hr].n : '';
+      rows.push([hr, g('pre', 'R'), g('raw', 'R'), g('fix', 'R'), g('pre', 'B'), g('raw', 'B'), g('fix', 'B'), r.pre.h[hr].n, r.raw.h[hr].n]);
+    }
+    rows.push([]);
+    for (const [k, name] of PFP_SETS) {
+      const o = r[k];
+      rows.push([name, 'R เฉลี่ยรายแถว', o.R.s / o.n, 'R ถ่วงน้ำหนัก', o.R.P / o.R.S, 'B เฉลี่ยรายแถว', o.B.s / o.n, 'B ถ่วงน้ำหนัก', o.B.P / o.B.S, o.n]);
+    }
+    download(`${baseName()}_pf_by_phase.csv`, E.toCsv(['ชั่วโมง', 'R_ก่อนพัง', 'R_หลังพังดิบ', 'R_หลังพังแก้แล้ว', 'B_ก่อนพัง', 'B_หลังพังดิบ', 'B_หลังพังแก้แล้ว', 'n_ก่อน', 'n_หลัง'], rows));
+  });
+
   // ============================================================ สรุปพลังงาน
   function renderEnergy() {
     const ds = S.ds, gran = $('aggGran').value, split = $('aggSplit').checked;
@@ -784,7 +854,7 @@
   }
   $('cmpState').addEventListener('change', () => S.ds && drawPfCmpChart());
   ['statFrom', 'statTo'].forEach(id => $(id).addEventListener('change', drawEvChart));
-  window.addEventListener('resize', () => { if (S.ds) { buildTimelineBase(); drawTimeline(); renderDayCharts(); drawEvChart(); drawPfCmpChart(); } });
+  window.addEventListener('resize', () => { if (S.ds) { buildTimelineBase(); drawTimeline(); renderDayCharts(); drawEvChart(); drawPfCmpChart(); drawPfPhaseCharts(); } });
 
   // ============================================================ เริ่มต้น
   configToInputs(E.PRESETS.orig); presetSelect.value = 'orig'; corrToInputs();

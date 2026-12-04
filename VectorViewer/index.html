@@ -243,6 +243,26 @@
       <canvas id="pfCmpChart" height="90"></canvas>
     </div>
 
+    <div class="card" id="pfPhaseCard">
+      <h2>PF แต่ละเฟส เฉลี่ย 3 ช่วง <span class="tag hyp">ก่อนพัง / หลังพัง / หลังพังแก้แล้ว</span></h2>
+      <p style="margin-top:0">PF ต่อ element (R = PF1, B = PF3) = <code>cos(lag)</code> ตามสูตร lag ที่เลือกด้านบน (<span id="pfpEst">-</span>) ; "หลังพังแก้แล้ว" แก้เฉพาะแรงดัน Y-open (ไม่รวมสมมติฐานการต่อสาย) ; นับเฉพาะแถวที่มีแรงดันและกระแส ; <b>เฉลี่ยรายแถว</b> = ค่าเฉลี่ยของ PF แต่ละแถว, <b>ถ่วงน้ำหนัก</b> = ΣP / ΣS (ตามกำลัง)</p>
+      <div class="rangerow">
+        <span>เวลาที่เริ่มพัง:</span>
+        <input type="datetime-local" id="pfpStart">
+        <button id="pfpAuto" class="small" title="ใช้เวลาของแถวแรกที่ถูกแก้แรงดัน (Y-open)">อัตโนมัติ</button>
+        <span id="pfpNote"></span>
+        <button id="pfpCsv" class="small">ดาวน์โหลด CSV</button>
+      </div>
+      <div class="scroll" style="max-height:none"><table class="grid" id="pfpTable"></table></div>
+      <div class="chartgrid" style="margin-top:14px">
+        <div><p style="margin:0 0 4px; font-size:11px;">R element (PF1) — PF เฉลี่ยรายชั่วโมง</p><canvas id="pfpChartR" height="90"></canvas></div>
+        <div><p style="margin:0 0 4px; font-size:11px;">B element (PF3) — PF เฉลี่ยรายชั่วโมง</p><canvas id="pfpChartB" height="90"></canvas></div>
+      </div>
+      <details style="margin-top:12px"><summary style="cursor:pointer; font-size:12px; color:var(--accent);">ตารางรายชั่วโมง</summary>
+        <div class="scroll" style="max-height:420px; margin-top:8px"><table class="grid" id="pfpHourTable"></table></div>
+      </details>
+    </div>
+
     <div class="card">
       <h2>สรุปพลังงาน ก่อน–หลังแก้ไข</h2>
       <div class="rangerow">

@@ -272,6 +272,31 @@
     return { n, R: fin(A.R), B: fin(A.B), T: fin(A.T) };
   }
 
+  // PF แต่ละเฟส (element R, B) เฉลี่ย 3 ช่วง : ก่อนพัง (i < startIdx) / หลังพัง ดิบ / หลังพัง แก้แรงดันแล้ว
+  //   PF ต่อแถว = P/S ของ element = cos(lag) (มีเครื่องหมาย) ; นับเฉพาะแถวที่มีแรงดันและกระแสทั้งสองฝั่ง
+  //   s = ผลรวม PF รายแถว (เฉลี่ยรายแถว = s/n) ; P, S = ผลรวมกำลัง/ความปรากฏ (ถ่วงน้ำหนัก = P/S) ; h[ชั่วโมง] = ค่ารวมรายชั่วโมง (ชั่วโมงของเวลาปลายช่วง)
+  //   rec/cor = ผลของ recordedSources / correctedSources (แถวที่ไม่ถูกแก้ cor[i] === rec[i])
+  function pfByPhase(ds, rec, cor, startIdx) {
+    const mk = () => ({ n: 0, R: { s: 0, P: 0, S: 0 }, B: { s: 0, P: 0, S: 0 }, rep: { R: 0, B: 0, n: 0 },
+                        h: Array.from({ length: 24 }, () => ({ n: 0, R: 0, B: 0 })) });
+    const sets = { pre: mk(), raw: mk(), fix: mk() };
+    const add = (o, i, p) => {
+      o.n++;
+      o.R.s += p.R.pf; o.R.P += p.R.P; o.R.S += p.R.S; o.B.s += p.B.pf; o.B.P += p.B.P; o.B.S += p.B.S;
+      if (isFinite(ds.pf1avg[i]) && isFinite(ds.pf3avg[i])) { o.rep.R += ds.pf1avg[i]; o.rep.B += ds.pf3avg[i]; o.rep.n++; }
+      const H = o.h[parseInt(ds.tstr[i].slice(11, 13), 10)];
+      H.n++; H.R += p.R.pf; H.B += p.B.pf;
+    };
+    for (let i = 0; i < ds.n; i++) {
+      const d = rec[i];
+      if (!(d.v1m > 0 && d.v3m > 0 && d.i1m > 0 && d.i3m > 0)) continue;
+      const p = computeRecord(d, PRESETS.orig, 1);
+      if (i < startIdx) add(sets.pre, i, p);
+      else { add(sets.raw, i, p); add(sets.fix, i, cor[i] === d ? p : computeRecord(cor[i], PRESETS.orig, 1)); }
+    }
+    return Object.assign({ startIdx }, sets);
+  }
+
   // ดึง K จากสูตรของ PQCAL_EX เช่น "=C2*E2*J2*P2/1000*1000.0" ; formulas = {ชื่อคอลัมน์: ข้อความสูตร}
   function detectK(formulas) {
     if (!formulas) return { K: null };
@@ -536,7 +561,7 @@
   return {
     FIELDS, CLASS, CLASS_NAME, DEFAULT_CORR, PRESETS,
     norm360, wrap180, vecang, parseTime, fmtMin, fmtDay,
-    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, detectK,
+    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, detectK,
     classify, healthyStats, fixMask, fixVoltage, recordedSources, correctedSources,
     computeRole, computeRecord, aggregate, netKwh, netKvarh, runs,
     toCsv, intervalCsv, summaryCsv, niceCeiling, niceRound, percentile, autoCurrentScale, sanitizeCorr,
