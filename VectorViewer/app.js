@@ -654,17 +654,12 @@
     const ds = S.ds;
     $('pfpEst').textContent = ds.est === 'pfavg' ? 'PF*_avg + ควอดแรนต์จากมุม' : 'มุมขณะวัด';
     let start = S.pfpStart == null ? S.mask.findIndex(m => m === 1) : ds.tmin.findIndex(t => t >= S.pfpStart);
-    if (S.pfpStart == null && start < 0) {
-      S.pfp = null;
-      $('pfpTable').innerHTML = ''; $('pfpHourTable').innerHTML = '';
-      $('pfpNote').textContent = 'ไม่พบแถว Y-open ที่ถูกแก้ — ระบุเวลาที่เริ่มพังเอง หรือเปิดการแก้อัตโนมัติ';
-      ['pfpChartR', 'pfpChartB', 'pfpChartR2', 'pfpChartB2'].forEach(id => { const c = $(id); c.getContext('2d').clearRect(0, 0, c.width, c.height); });
-      S.pfpBoth = null;
-      return;
-    }
+    // ไม่พบแถวที่ถูกแก้ (เช่นไฟล์ช่วงปกติทั้งไฟล์) -> นับทุกแถวเป็นช่วง "ก่อนพัง" แทนที่จะปล่อยการ์ดว่าง ; ใส่เวลาเองเพื่อแบ่ง 3 ช่วง
+    const noFail = S.pfpStart == null && start < 0;
     if (start < 0) start = ds.n;
-    $('pfpStart').value = E.fmtMin(ds.tmin[Math.min(start, ds.n - 1)]).replace(' ', 'T');
-    $('pfpNote').textContent = S.pfpStart == null ? 'อัตโนมัติ (แถวแรกที่ถูกแก้แรงดัน)' : 'กำหนดเอง';
+    $('pfpStart').value = noFail ? '' : E.fmtMin(ds.tmin[Math.min(start, ds.n - 1)]).replace(' ', 'T');
+    $('pfpNote').textContent = noFail ? 'ไม่พบแถว Y-open ที่ถูกแก้ — นับทุกแถวเป็นช่วง "ก่อนพัง" ; ระบุเวลาที่เริ่มพังเองเพื่อแบ่ง 3 ช่วง'
+      : S.pfpStart == null ? 'อัตโนมัติ (แถวแรกที่ถูกแก้แรงดัน)' : 'กำหนดเอง';
     const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start, E.dayFilter(ds, S.pfpDay));
     r.mode = S.pfpDay;
     const incl = E.dayFilter(ds, S.pfpDay);       // กราฟ 2 สูตร (PF_avg + ควอดแรนต์ / cos มุม) คำนวณคู่กัน ไม่ขึ้นกับสูตรที่เลือก
@@ -712,6 +707,11 @@
       hourlyPfChart($(id), rows, PFP_SETS.map(([k, name, color, dash]) => ({ k, color, dash, label: name })));
     }
   }
+  $('pfpStart').addEventListener('change', () => {
+    const m = E.parseTime($('pfpStart').value);
+    if (!S.ds || !isFinite(m)) return;
+    S.pfpStart = m; renderPfPhases();
+  });
   document.querySelectorAll('input[name="pfpDay"]').forEach(el => el.addEventListener('change', () => {
     if (!el.checked) return;
     S.pfpDay = el.value;
