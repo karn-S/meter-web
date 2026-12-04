@@ -261,9 +261,14 @@
         <span id="pfpDayNote" title="วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak (offpeak_holidays.txt) ; นับตามวันของเวลาเริ่มช่วง (แถว 00:00 นับเป็นวันก่อนหน้า)">วันหยุด = เสาร์–อาทิตย์ + วันหยุดตามรายการ OFF Peak</span>
       </div>
       <div class="scroll" style="max-height:none"><table class="grid" id="pfpTable"></table></div>
+      <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">กราฟรายชั่วโมงแสดง 2 สูตรพร้อมกัน (ไม่ขึ้นกับสูตร lag ที่เลือก) ; ตารางด้านบน/ตารางรายชั่วโมง/CSV ใช้สูตรที่เลือก</p>
+      <div class="chartgrid" id="pfpGridAvg">
+        <div><p style="margin:0 0 4px; font-size:11px;"><b id="pfpTitleR1">R element (PF1) — PF_avg ขนาด + ควอดแรนต์จากมุม (ค่าเริ่มต้น)</b></p><canvas id="pfpChartR" height="90"></canvas></div>
+        <div><p style="margin:0 0 4px; font-size:11px;"><b id="pfpTitleB1">B element (PF3) — PF_avg ขนาด + ควอดแรนต์จากมุม (ค่าเริ่มต้น)</b></p><canvas id="pfpChartB" height="90"></canvas></div>
+      </div>
       <div class="chartgrid" style="margin-top:14px">
-        <div><p style="margin:0 0 4px; font-size:11px;">R element (PF1) — PF เฉลี่ยรายชั่วโมง</p><canvas id="pfpChartR" height="90"></canvas></div>
-        <div><p style="margin:0 0 4px; font-size:11px;">B element (PF3) — PF เฉลี่ยรายชั่วโมง</p><canvas id="pfpChartB" height="90"></canvas></div>
+        <div><p style="margin:0 0 4px; font-size:11px;"><b>R element (PF1) — cos(Angle) ตรง ๆ</b></p><canvas id="pfpChartR2" height="90"></canvas></div>
+        <div><p style="margin:0 0 4px; font-size:11px;"><b>B element (PF3) — cos(Angle) ตรง ๆ</b></p><canvas id="pfpChartB2" height="90"></canvas></div>
       </div>
       <details style="margin-top:12px"><summary style="cursor:pointer; font-size:12px; color:var(--accent);">ตารางรายชั่วโมง</summary>
         <div class="scroll" style="max-height:420px; margin-top:8px"><table class="grid" id="pfpHourTable"></table></div>

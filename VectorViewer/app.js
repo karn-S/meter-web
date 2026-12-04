@@ -658,7 +658,8 @@
       S.pfp = null;
       $('pfpTable').innerHTML = ''; $('pfpHourTable').innerHTML = '';
       $('pfpNote').textContent = 'ไม่พบแถว Y-open ที่ถูกแก้ — ระบุเวลาที่เริ่มพังเอง หรือเปิดการแก้อัตโนมัติ';
-      ['pfpChartR', 'pfpChartB'].forEach(id => { const c = $(id); c.getContext('2d').clearRect(0, 0, c.width, c.height); });
+      ['pfpChartR', 'pfpChartB', 'pfpChartR2', 'pfpChartB2'].forEach(id => { const c = $(id); c.getContext('2d').clearRect(0, 0, c.width, c.height); });
+      S.pfpBoth = null;
       return;
     }
     if (start < 0) start = ds.n;
@@ -666,6 +667,10 @@
     $('pfpNote').textContent = S.pfpStart == null ? 'อัตโนมัติ (แถวแรกที่ถูกแก้แรงดัน)' : 'กำหนดเอง';
     const r = S.pfp = E.pfByPhase(ds, S.rec, S.cor0, start, E.dayFilter(ds, S.pfpDay));
     r.mode = S.pfpDay;
+    const incl = E.dayFilter(ds, S.pfpDay);       // กราฟ 2 สูตร (PF_avg + ควอดแรนต์ / cos มุม) คำนวณคู่กัน ไม่ขึ้นกับสูตรที่เลือก
+    S.pfpBoth = { pfavg: E.pfByPhaseEst(ds, 'pfavg', S.iMode, S.mask, S.corr, S.healthy, start, incl),
+                  angle: E.pfByPhaseEst(ds, 'angle', S.iMode, S.mask, S.corr, S.healthy, start, incl) };
+    $('pfpGridAvg').hidden = !ds.hasPFavg;         // ไม่มี PF_avg -> สองสูตรเท่ากัน แสดงแถวเดียว
     const f = v => (isFinite(v) ? v.toFixed(3) : '-');
     const note = [];
     const miss = E.uncoveredHolidayYears(ds);
@@ -694,10 +699,11 @@
     drawPfPhaseCharts();
   }
   function drawPfPhaseCharts() {
-    const r = S.pfp;
-    if (!r) return;
-    for (const [id, ph] of [['pfpChartR', 'R'], ['pfpChartB', 'B']]) {
-      const rows = [];
+    const both = S.pfpBoth;
+    if (!both) return;
+    const targets = [['pfpChartR', 'pfavg', 'R'], ['pfpChartB', 'pfavg', 'B'], ['pfpChartR2', 'angle', 'R'], ['pfpChartB2', 'angle', 'B']];
+    for (const [id, est, ph] of targets) {
+      const r = both[est], rows = [];
       for (let hr = 0; hr < 24; hr++) {
         const row = { hour: hr }; let any = false;
         for (const [k] of PFP_SETS) { const H = r[k].h[hr]; row[k] = H.n ? H[ph] / H.n : NaN; any = any || H.n > 0; }
@@ -706,11 +712,6 @@
       hourlyPfChart($(id), rows, PFP_SETS.map(([k, name, color, dash]) => ({ k, color, dash, label: name })));
     }
   }
-  $('pfpStart').addEventListener('change', () => {
-    const m = E.parseTime($('pfpStart').value);
-    if (!S.ds || !isFinite(m)) return;
-    S.pfpStart = m; renderPfPhases();
-  });
   document.querySelectorAll('input[name="pfpDay"]').forEach(el => el.addEventListener('change', () => {
     if (!el.checked) return;
     S.pfpDay = el.value;
@@ -723,7 +724,9 @@
     const rows = [];
     for (let hr = 0; hr < 24; hr++) {
       const g = (k, ph) => r[k].h[hr].n ? r[k].h[hr][ph] / r[k].h[hr].n : '';
-      rows.push([hr, g('pre', 'R'), g('raw', 'R'), g('fix', 'R'), g('pre', 'B'), g('raw', 'B'), g('fix', 'B'), r.pre.h[hr].n, r.raw.h[hr].n]);
+      const ga = (k, ph) => { const H = S.pfpBoth && S.pfpBoth.angle[k].h[hr]; return H && H.n ? H[ph] / H.n : ''; };
+      rows.push([hr, g('pre', 'R'), g('raw', 'R'), g('fix', 'R'), g('pre', 'B'), g('raw', 'B'), g('fix', 'B'), r.pre.h[hr].n, r.raw.h[hr].n,
+        ga('pre', 'R'), ga('raw', 'R'), ga('fix', 'R'), ga('pre', 'B'), ga('raw', 'B'), ga('fix', 'B')]);
     }
     rows.push([]);
     for (const [k, name] of PFP_SETS) {
@@ -731,7 +734,8 @@
       rows.push([name, 'R เฉลี่ยรายแถว', o.R.s / o.n, 'R ถ่วงน้ำหนัก', o.R.P / o.R.S, 'B เฉลี่ยรายแถว', o.B.s / o.n, 'B ถ่วงน้ำหนัก', o.B.P / o.B.S, o.n, o.days]);
     }
     const dayName = PFP_DAY_NAME[r.mode || 'all'];
-    download(`${baseName()}_pf_by_phase_${r.mode || 'all'}.csv`, E.toCsv(['ชั่วโมง', 'R_ก่อนพัง', 'R_หลังพังดิบ', 'R_หลังพังแก้แล้ว', 'B_ก่อนพัง', 'B_หลังพังดิบ', 'B_หลังพังแก้แล้ว', 'n_ก่อน', 'n_หลัง', 'วันที่นับ'],
+    download(`${baseName()}_pf_by_phase_${r.mode || 'all'}.csv`, E.toCsv(['ชั่วโมง', 'R_ก่อนพัง', 'R_หลังพังดิบ', 'R_หลังพังแก้แล้ว', 'B_ก่อนพัง', 'B_หลังพังดิบ', 'B_หลังพังแก้แล้ว', 'n_ก่อน', 'n_หลัง',
+      'cosมุม_R_ก่อนพัง', 'cosมุม_R_หลังพังดิบ', 'cosมุม_R_หลังพังแก้แล้ว', 'cosมุม_B_ก่อนพัง', 'cosมุม_B_หลังพังดิบ', 'cosมุม_B_หลังพังแก้แล้ว', 'วันที่นับ'],
       rows.map((row, i) => (i < 24 ? row.concat([dayName]) : row))));
   });
 

@@ -300,6 +300,16 @@
     return Object.assign({ startIdx }, sets);
   }
 
+  // pfByPhase ด้วยสูตร lag ที่กำหนด (est = 'pfavg' | 'angle') โดยไม่แตะ ds ; ใช้วาดกราฟทั้งสองสูตรพร้อมกัน
+  //   mask/corr/healthy = ผลของ fixMask / ค่าตั้งการแก้ / healthyStats ที่หน้าเว็บใช้อยู่ (การจัดกลุ่มแถวไม่ขึ้นกับสูตร lag)
+  //   ds ไม่มี PF_avg -> prepare บังคับเป็น 'angle' (ผลสองสูตรจึงเท่ากัน)
+  function pfByPhaseEst(ds, est, iMode, mask, corr, healthy, startIdx, include) {
+    const sh = Object.create(ds);              // สำเนาตื้น : prepare เขียน lag/มุมใหม่ลง sh เท่านั้น
+    prepare(sh, est);
+    const rec = recordedSources(sh, iMode);
+    return pfByPhase(sh, rec, correctedSources(rec, mask, corr, healthy), startIdx, include);
+  }
+
   // ------------------------------------------------------------------ วันธรรมดา / วันหยุด
   // วันหยุด = เสาร์–อาทิตย์ + วันในรายการ OFF Peak ตลอดวัน (สำเนาของ CodeMEA/HESStorge_changeformat/offpeak_holidays.txt ;
   //   เว็บเป็น static อ่านไฟล์ไม่ได้ จึงฝังไว้ที่นี่ — tests/web.test.cjs ตรวจว่าตรงกับไฟล์ txt) ; รูปแบบ 'ปี': 'MM-dd MM-dd …'
@@ -594,7 +604,7 @@
   return {
     FIELDS, CLASS, CLASS_NAME, DEFAULT_CORR, PRESETS,
     norm360, wrap180, vecang, parseTime, fmtMin, fmtDay,
-    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, detectK,
+    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, pfByPhaseEst, detectK,
     HOLIDAYS, HOLIDAY_YEARS, isHoliday, dayFilter, uncoveredHolidayYears,
     classify, healthyStats, fixMask, fixVoltage, recordedSources, correctedSources,
     computeRole, computeRecord, aggregate, netKwh, netKvarh, runs,
