@@ -15,7 +15,7 @@
     iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
     preset: 'orig', cfg: clone(E.PRESETS.orig),
     corr: E.sanitizeCorr({ auto: false }),      // ไม่แก้ Y-open เอง : ผู้ใช้กดปุ่ม "แก้ Y-open" (มีป้ายเตือนเมื่อพบ Y-open ที่ยังไม่แก้)
-    pfpStart: null, refFrom: '', refTo: '', pfpDay: 'all', pfpWiring: false, pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
+    pfpStart: null, refFrom: '', refTo: '', trendEst: '', trendWin: null, pfpDay: 'all', pfpWiring: false, pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
   };
 
   // ============================================================ ข้อความสถานะ
@@ -92,7 +92,7 @@
     S.idx = Math.min(S.idx, ds.n - 1);
     $('slider').value = S.idx;
 
-    S.refFrom = S.refTo = '';
+    S.refFrom = S.refTo = ''; S.trendEst = ''; S.trendWin = null;
     for (const id of ['pfpRefFrom', 'pfpRefTo']) { $(id).value = ''; $(id).min = ds.dayKeys[0]; $(id).max = ds.dayKeys[ds.dayKeys.length - 1]; }
 
     $('emptyState').hidden = true; $('app').hidden = false;
@@ -398,34 +398,7 @@
     }
     return g;
   }
-  // เส้นโค้งมุม V→I ของแต่ละ element (เส้นทึบ = มุมที่ใช้คำนวณ P/Q ; เส้นประ = มุมตามลูกศรที่วัด เมื่อต่างเกิน 10°)
-  function pfArcs(rec, rot) {
-    let s = '';
-    const boxes = [];
-    [['R', rec.R, 34, 'var(--i-color)', '#ff7b7b'], ['B', rec.B, 58, 'var(--i3-color)', '#7ee787']].forEach(([name, r, radius, color, textColor]) => {
-      const g = E.elementAngle(r);
-      if (!g) return;
-      const from = r.Va + rot;
-      const arc = (lag, rr, dash) => {                       // I ล้าหลัง V = หมุนตามเข็ม (มุม CCW ลดลง)
-        const pts = [];
-        for (let k = 0; k <= 30; k++) pts.push(polar(rr, from - lag * k / 30, 1).map(v => v.toFixed(1)).join(','));
-        return `<polyline class="pfarc" points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.6"${dash ? ' stroke-dasharray="3 3"' : ''}/>`;
-      };
-      s += arc(g.theta, radius, false);
-      if (g.differ) s += arc(g.meas, radius + 7, true);
-      const lines = [`θ${name} ${fmt(Math.abs(g.theta), 0)}° · PF ${fmt(g.pf, 2)} ${g.sense}`];
-      if (g.differ) lines.push(`มุมวัด ${fmt(Math.abs(g.meas), 0)}° ${g.meas < 0 ? 'lead' : 'lag'}`);
-      if (g.negP) lines.push(`⚠ P${name} ติดลบ`);
-      const half = Math.max(...lines.map(t => t.length)) * 3.1, hgt = lines.length * 12;
-      let [x, y] = polar(radius + 40, from - g.theta / 2, 1);
-      x = Math.max(half + 2, Math.min(360 - half - 2, x)); y = Math.max(4, Math.min(356 - hgt, y - hgt / 2));
-      for (const b of boxes) if (Math.abs(b.x - x) < b.half + half && y < b.y + b.hgt && b.y < y + hgt) y = b.y + b.hgt + 2 + hgt <= 356 ? b.y + b.hgt + 2 : b.y - hgt - 2;
-      boxes.push({ x, y, half, hgt });
-      lines.forEach((t, k) => { s += `<text class="pflabel" x="${x.toFixed(1)}" y="${(y + 10 + k * 12).toFixed(1)}" fill="${t[0] === '⚠' ? 'var(--warn)' : textColor}" font-size="10.5" text-anchor="middle" paint-order="stroke" stroke="#0e1319" stroke-width="3">${t}</text>`; });
-    });
-    return s;
-  }
-  function buildSVG(el, v1m, v1a, v3m, v3a, i1m, i1a, i3m, i3a, rot, arcs) {
+  function buildSVG(el, v1m, v1a, v3m, v3a, i1m, i1a, i3m, i3a, rot) {
     const VS = R_OUT / S.vfull, IS = R_OUT / S.ifull;
     v1a = norm360(v1a + rot); v3a = norm360(v3a + rot); i1a = norm360(i1a + rot); i3a = norm360(i3a + rot);
     const [a1x, a1y] = polar(v1m, v1a, VS), [a3x, a3y] = polar(v3m, v3a, VS);
@@ -439,7 +412,7 @@
     const cap = m => Math.min(m, S.ifull * IMAX_DRAW);
     let p = polar(cap(i1m), i1a, IS); s += arrow(p[0], p[1], 'var(--i-color)', 2.5);
     p = polar(cap(i3m), i3a, IS);     s += arrow(p[0], p[1], 'var(--i3-color)', 2.5);
-    el.innerHTML = s + (arcs && $('showPfAngle').checked ? pfArcs(arcs, rot) : '');
+    el.innerHTML = s;
   }
   function pfCell(label, val) {
     if (val == null || !isFinite(val)) return `<div><span class="k">${label}</span><span class="v">-</span></div>`;
@@ -467,8 +440,8 @@
     const rot = +globalRotate.value || 0;
     slider.value = idx; idxLabel.textContent = idx; timeLabel.textContent = ds.tstr[idx]; daySelect.value = ds.dayKey[idx];
 
-    buildSVG($('svgOrig'), d.v1m, d.v1a, d.v3m, d.v3a, d.i1m, d.i1d, d.i3m, d.i3d, rot, o);   // ทิศกระแส = ตามมุมที่วัดจริง
-    buildSVG($('svgHyp'), h.R.Vm, h.R.Va, h.B.Vm, h.B.Va, h.R.Im, h.R.Iad, h.B.Im, h.B.Iad, $('pinV').checked ? rot - h.R.Va : rot, h);
+    buildSVG($('svgOrig'), d.v1m, d.v1a, d.v3m, d.v3a, d.i1m, d.i1d, d.i3m, d.i3d, rot);   // ทิศกระแส = ตามมุมที่วัดจริง
+    buildSVG($('svgHyp'), h.R.Vm, h.R.Va, h.B.Vm, h.B.Va, h.R.Im, h.R.Iad, h.B.Im, h.B.Iad, $('pinV').checked ? rot - h.R.Va : rot);
 
     const warn = S.cls[idx] !== E.CLASS.OK && S.cls[idx] !== E.CLASS.OUTAGE;
     const pfR = ds.hasPF ? ds.pf1[idx] : o.R.pf, pfB = ds.hasPF ? ds.pf3[idx] : o.B.pf;
@@ -481,7 +454,6 @@
        <div><span class="k">lag ที่ใช้คำนวณ R / B</span><span class="v">${fmt(S.ds.lag1[idx])}° (${S.ds.src1[idx] ? 'PF' : 'มุม'}) / ${fmt(S.ds.lag3[idx])}° (${S.ds.src3[idx] ? 'PF' : 'มุม'})</span></div>
        <div><span class="k">lag ตามมุมที่วัด R / B</span><span class="v">${fmt(norm360(S.ds.a1[idx]))}° / ${fmt(norm360(S.ds.a3[idx]))}°</span></div>
        <div><span class="k">∠Ir, ∠Ib ตามมุมที่วัด (CCW)</span><span class="v">${fmt(d.i1d)}° / ${fmt(d.i3d)}°</span></div>
-       ${pfCell('PF R ที่ใช้คำนวณ', E.elementAngle(o.R) && o.R.pf)} ${pfCell('PF B ที่ใช้คำนวณ', E.elementAngle(o.B) && o.B.pf)}
        ${pfCell('PF1 (R) รายงาน', pfR)} ${pfCell('PF3 (B) รายงาน', pfB)}
        ${pfCell('PF จากมุม R = cos(Angle_L1)', Math.cos(S.ds.a1[idx] * Math.PI / 180))} ${pfCell('PF จากมุม B = cos(Angle_L3)', Math.cos(S.ds.a3[idx] * Math.PI / 180))}
        ${powerBlock(o, r => '_' + r)}`;
@@ -493,38 +465,11 @@
        <div><span class="k">∠V(R), ∠V(B) (CCW)</span><span class="v ${S.mask[idx] ? 'v-fix' : ''}">${fmt(h.R.Va)}° / ${fmt(h.B.Va)}°</span></div>
        <div><span class="k">∠I(R), ∠I(B) ตามมุมที่วัด (CCW)</span><span class="v">${fmt(h.R.Iad)}° / ${fmt(h.B.Iad)}°</span></div>
        <div><span class="k">kWh / kVARh ช่วงนี้</span><span class="v">${(h.P_tot * ds.intervalMin / 60).toFixed(2)} / ${(h.Q_tot * ds.intervalMin / 60).toFixed(2)}</span></div>
-       ${pfCell('PF(R)', E.elementAngle(h.R) && h.R.pf)} ${pfCell('PF(B)', E.elementAngle(h.B) && h.B.pf)}
+       ${pfCell('PF(R)', h.R.pf)} ${pfCell('PF(B)', h.B.pf)}
        ${powerBlock(h, r => '(' + r + ')')}`;
     drawTimeline();
-    renderTriangles(idx);
     renderExplain(idx);
   }
-  $('showPfAngle').addEventListener('change', () => S.ds && render(S.idx));
-
-  // ============================================================ สามเหลี่ยมกำลังต่อ element
-  function renderTriangles(idx) {
-    const o = S.recP[idx], h = S.corP[idx];
-    const cells = [['R ก่อนแก้', o.R, '#ff7b7b'], ['R หลังแก้', h.R, '#ff7b7b'], ['B ก่อนแก้', o.B, '#7ee787'], ['B หลังแก้', h.B, '#7ee787']];
-    const ok = r => !!E.elementAngle(r);
-    const mx = Math.max(1e-9, ...cells.filter(c => ok(c[1])).map(c => c[1].S));
-    const X0 = 130, Y0 = 130, sc = 100 / mx;                    // จุดเริ่มอยู่กลางรูป : P ติดลบไปทางซ้าย, lead ลงล่าง
-    $('triGrid').innerHTML = cells.map(([title, r, color]) => {
-      let g = `<line x1="10" y1="${Y0}" x2="250" y2="${Y0}" stroke="#243040"/><line x1="${X0}" y1="10" x2="${X0}" y2="250" stroke="#243040"/>`, cap = 'ไม่มีแรงดันหรือกระแส';
-      const a = E.elementAngle(r);
-      if (a) {
-        const x = X0 + r.P * sc, y = Y0 - r.Q * sc, arc = [];
-        for (let k = 0; k <= 24; k++) arc.push(exPt(22, a.theta * k / 24, 1, X0, Y0).map(v => v.toFixed(1)).join(','));
-        g += `<polygon points="${X0},${Y0} ${x},${Y0} ${x},${y}" fill="${color}" fill-opacity=".12"/>` +
-             `<line x1="${X0}" y1="${Y0}" x2="${x}" y2="${Y0}" stroke="var(--accent)" stroke-width="2.5"/>` +
-             `<line x1="${x}" y1="${Y0}" x2="${x}" y2="${y}" stroke="var(--warn)" stroke-width="2.5"/>` +
-             `<line x1="${X0}" y1="${Y0}" x2="${x}" y2="${y}" stroke="${color}" stroke-width="2.5"/>` +
-             `<polyline points="${arc.join(' ')}" fill="none" stroke="${color}"/>`;
-        cap = `P ${fmt(r.P, 2)} kW · Q ${fmt(r.Q, 2)} kVAR · S ${fmt(r.S, 2)} kVA<br><b>θ ${fmt(Math.abs(a.theta), 0)}° ${a.sense} · PF ${fmt(r.pf, 3)}</b>${a.negP ? ' <span class="v-warn">⚠ P ติดลบ</span>' : ''}`;
-      }
-      return `<div class="exstep"><h3>${title}</h3><svg viewBox="0 0 260 260">${g}</svg><p>${cap}</p></div>`;
-    }).join('');
-  }
-
   slider.addEventListener('input', () => render(+slider.value));
   daySelect.addEventListener('change', () => {
     const r = S.dayRanges.find(x => x.key === daySelect.value);
@@ -762,7 +707,7 @@
     r.ref = { from: S.refFrom, to: S.refTo };
     $('pfpRefNote').textContent = r.pre.n ? `ช่วงก่อนพังที่ใช้ : ${ds.dayKey[r.pre.first]} ถึง ${ds.dayKey[r.pre.last]}` : '⚠ ไม่มีแถวก่อนพังในช่วงที่เลือก';
     $('pfpReportNote').textContent = ''; $('pfpReportText').hidden = true;
-    S.pfpTrend = { days: E.pfDaily(ds, S.rec, S.cor0, start, days, wcfg), start };
+    S.pfpTrend = { start, include: days, cfg: wcfg };
     r.mode = S.pfpDay;
     // กราฟ 2 สูตร (PF_avg + ควอดแรนต์ / cos มุม) คำนวณคู่กัน ไม่ขึ้นกับสูตรที่เลือก
     S.pfpBoth = { pfavg: E.pfByPhaseEst(ds, 'pfavg', S.iMode, S.mask, S.corr, S.healthy, start, incl, wcfg),
@@ -794,76 +739,154 @@
     }
     $('pfpHourTable').innerHTML = t + '</tbody>';
     drawPfPhaseCharts();
-    drawPfTrend();
+    buildPfTrend();
   }
   const dayNum = k => Date.parse(k + 'T00:00:00Z') / 86400000;
   const TREND = { padL: 40, padR: 10 };
-  function trendX(w) {                                       // แปลง "เลขวัน" <-> พิกเซล
-    const d = S.pfpTrend.days, a = dayNum(d[0].key), b = dayNum(d[d.length - 1].key), pw = w - TREND.padL - TREND.padR;
-    return { px: n => TREND.padL + pw * (b > a ? (n - a) / (b - a) : 0.5), day: x => a + (x - TREND.padL) / pw * (b - a) };
+  // เตรียมจุดของกราฟ : x = นาที (รายวัน = กลางวันของวันนั้น) , v = [PF1, PF3, PF1 แก้, PF3 แก้]
+  function buildPfTrend() {
+    const t = S.pfpTrend, ds = S.ds;
+    if (!t) return;
+    const view = $('trendView').value, mean = $('trendAgg').value === 'mean';
+    const est = ds.hasPFavg ? (S.trendEst || ds.est) : 'angle';
+    $('trendEst').value = est; $('trendEst').disabled = !ds.hasPFavg;
+    $('trendAgg').disabled = view === 'row';
+    const s = est === ds.est ? { ds, rec: S.rec, cor: S.cor0 } : E.pfSourcesEst(ds, est, S.iMode, S.mask, S.corr, S.healthy);
+    const fixed = S.mask.some(m => m === 1);
+    const vals = (raw, fix) => [raw.R, raw.B, fixed && fix ? fix.R : NaN, fixed && fix ? fix.B : NaN];
+    if (view === 'row') {
+      t.gap = ds.intervalMin * 1.5;
+      t.pts = E.pfRows(s.ds, s.rec, s.cor, t.start, t.include, t.cfg).map(p => ({ x: ds.tmin[p.i], i: p.i, v: vals(p.raw, p.fix) }));
+    } else {
+      t.gap = 1440;
+      t.pts = E.pfDaily(s.ds, s.rec, s.cor, t.start, t.include, t.cfg).map(d => ({ x: dayNum(d.key) * 1440 + 720, key: d.key, v: mean ? vals(d.rawMean, d.fixMean) : vals(d.raw, d.fix) }));
+    }
+    $('pfpTrendNote').textContent = fixed ? '' : 'ยังไม่ได้แก้ Y-open : จึงไม่มีเส้นประ (กดปุ่ม "แก้ Y-open" ด้านบน)';
+    drawPfTrend();
+  }
+  const trendFull = () => [dayNum(S.ds.dayKeys[0]) * 1440, (dayNum(S.ds.dayKeys[S.ds.dayKeys.length - 1]) + 1) * 1440];
+  // ตั้งช่วงที่มองเห็น (นาที) : กว้างอย่างน้อย 1 วัน และไม่เกินข้อมูลทั้งไฟล์
+  function setTrendWin(a, span) {
+    const [lo, hi] = trendFull();
+    span = Math.max(1440, Math.min(hi - lo, span));
+    a = Math.max(lo, Math.min(hi - span, a));
+    S.trendWin = span >= hi - lo ? null : [a, a + span];
+    drawPfTrend();
+  }
+  const trendWin = () => S.trendWin || trendFull();
+  function zoomPfTrend(factor, at) {                       // at = ตำแหน่งที่ตรึงไว้ (0–1 ของความกว้างกราฟ)
+    const [a, b] = trendWin(), span = Math.max(1440, (b - a) * factor);
+    setTrendWin(a + (b - a) * at - span * at, span);
   }
   function drawPfTrend() {
     const t = S.pfpTrend, cv = $('pfpTrend');
-    if (!t) return;
-    const ctx = cv.getContext('2d'), w = cv.clientWidth, h = 240, dpr = window.devicePixelRatio || 1;
+    if (!t || !t.pts) return;
+    const ctx = cv.getContext('2d'), w = cv.clientWidth, h = 260, dpr = window.devicePixelRatio || 1;
     cv.width = w * dpr; cv.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-    $('pfpTrendNote').textContent = S.mask.some(m => m === 1) ? '' : 'ยังไม่ได้แก้ Y-open : เส้นประจึงทับเส้นทึบ';
-    if (!t.days.length) return;
-    const padT = 18, plotH = h - padT - 24, x = trendX(w), y = v => padT + plotH * (1 - (v + 1) / 2);
+    const [a, b] = trendWin(), [lo, hi] = trendFull();
+    $('trendPan').disabled = !S.trendWin;
+    $('trendPan').value = S.trendWin ? Math.round((a - lo) / (hi - lo - (b - a)) * 1000) : 0;
+    const padT = 18, plotH = h - padT - 24, pw = w - TREND.padL - TREND.padR;
+    const px = m => TREND.padL + pw * (m - a) / (b - a), py = v => padT + plotH * (1 - (v + 1) / 2);
     ctx.lineWidth = 1; ctx.font = '10px monospace';
     for (let v = -1; v <= 1.001; v += 0.5) {
-      ctx.strokeStyle = v === 0 ? '#3a4552' : '#243040'; ctx.beginPath(); ctx.moveTo(TREND.padL, y(v)); ctx.lineTo(w - TREND.padR, y(v)); ctx.stroke();
-      ctx.fillStyle = '#5a6774'; ctx.fillText(v.toFixed(1), 6, y(v) + 3);
+      ctx.strokeStyle = v === 0 ? '#3a4552' : '#243040'; ctx.beginPath(); ctx.moveTo(TREND.padL, py(v)); ctx.lineTo(w - TREND.padR, py(v)); ctx.stroke();
+      ctx.fillStyle = '#5a6774'; ctx.fillText(v.toFixed(1), 6, py(v) + 3);
     }
-    let month = '', lastLabel = -100;
-    for (const d of t.days) {
-      const m = d.key.slice(0, 7), px = x.px(dayNum(d.key));
-      if (m !== month && px - lastLabel >= 48) { ctx.fillStyle = '#5a6774'; ctx.fillText(m, Math.min(px, w - 46), h - 6); lastLabel = px; }
-      month = m;
-    }
-    const line = (pick, color, dash) => {
-      ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = 1.5; ctx.setLineDash(dash); ctx.beginPath();
-      let prev = null; const dots = [];
-      t.days.forEach((d, k) => {
-        const v = pick(d), n = dayNum(d.key);
-        if (v == null || !isFinite(v)) { prev = null; return; }
-        if (prev !== null && n - prev === 1) ctx.lineTo(x.px(n), y(v));
-        else {
-          ctx.moveTo(x.px(n), y(v));
-          const next = t.days[k + 1];                        // วันโดด ๆ (ไม่มีเพื่อนบ้าน) วาดเป็นจุด
-          if (!next || dayNum(next.key) - n !== 1) dots.push([x.px(n), y(v)]);
+    // ป้ายแกนเวลา : ระยะห่างเป็นเดือน / วัน / ชั่วโมง ตามความกว้างที่มองเห็น
+    const span = (b - a) / 1440;
+    const stepMin = [60, 180, 360, 720, 1440, 2880, 10080, 20160, 43830, 87660, 175320].find(s => s / (b - a) * pw >= 80) || 525960;
+    const label = m => { const s = E.fmtMin(m); return span > 120 ? s.slice(0, 7) : stepMin >= 1440 ? s.slice(5, 10) : s.slice(5, 16); };
+    ctx.fillStyle = '#5a6774';
+    for (let m = Math.ceil(a / stepMin) * stepMin; m <= b; m += stepMin) ctx.fillText(label(m), Math.min(px(m), w - 66), h - 6);
+
+    ctx.save(); ctx.beginPath(); ctx.rect(TREND.padL, padT - 2, pw, plotH + 4); ctx.clip();
+    const pts = t.pts.filter((p, k) => (p.x >= a || (t.pts[k + 1] && t.pts[k + 1].x >= a)) && (p.x <= b || (t.pts[k - 1] && t.pts[k - 1].x <= b)));
+    const dense = pts.length > pw * 2;                       // จุดแน่นกว่าพิกเซล -> วาดช่วง ต่ำสุด–สูงสุด ของแต่ละพิกเซล
+    const series = [['PF1 บันทึก', '#ff5d5d', []], ['PF3 บันทึก', '#4fd67a', []], ['PF1 แก้แล้ว', '#ffb454', [5, 3]], ['PF3 แก้แล้ว', '#5aa9ff', [5, 3]]];
+    series.forEach(([, color, dash], k) => {
+      ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = dense ? 1 : 1.5; ctx.setLineDash(dense ? [] : dash); ctx.beginPath();
+      let prev = null;
+      if (dense) {
+        let col = null, mn = 0, mx = 0;
+        const flush = () => { if (col !== null) { ctx.moveTo(col + 0.5, py(mx)); ctx.lineTo(col + 0.5, py(mn) + 1); } };
+        for (const p of pts) {
+          const v = p.v[k];
+          if (!isFinite(v)) continue;
+          const x = Math.floor(px(p.x));
+          if (x !== col) { flush(); col = x; mn = mx = v; } else { mn = Math.min(mn, v); mx = Math.max(mx, v); }
         }
-        prev = n;
-      });
+        flush();
+      } else {
+        pts.forEach(p => {
+          const v = p.v[k];
+          if (!isFinite(v)) { prev = null; return; }
+          if (prev !== null && p.x - prev <= t.gap) ctx.lineTo(px(p.x), py(v));
+          else { ctx.moveTo(px(p.x), py(v)); ctx.fillRect(px(p.x) - 1, py(v) - 1, 2, 2); }
+          prev = p.x;
+        });
+      }
       ctx.stroke(); ctx.setLineDash([]);
-      dots.forEach(([px, py]) => ctx.fillRect(px - 1.5, py - 1.5, 3, 3));
-    };
-    const series = [['PF1 บันทึก', '#ff5d5d', d => d.raw.R, []], ['PF3 บันทึก', '#4fd67a', d => d.raw.B, []],
-      ['PF1 แก้แล้ว', '#ffb454', d => d.fix && d.fix.R, [5, 3]], ['PF3 แก้แล้ว', '#5aa9ff', d => d.fix && d.fix.B, [5, 3]]];
-    series.forEach(s => line(s[2], s[1], s[3]));
+    });
     const ds = S.ds;
-    const mark = (n, color) => { const px = x.px(n); if (px < TREND.padL - 1 || px > w - TREND.padR + 1) return; ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, padT + plotH); ctx.stroke(); };
-    if (t.start < ds.n) mark(dayNum(ds.dayKey[t.start]), '#ffffff');
-    mark(dayNum(ds.dayKey[S.idx]), '#8b98a5');
+    const mark = (m, color) => { ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px(m), padT); ctx.lineTo(px(m), padT + plotH); ctx.stroke(); };
+    if (t.start < ds.n) mark(ds.tmin[t.start], '#ffffff');
+    mark(ds.tmin[S.idx], '#8b98a5');
+    ctx.restore();
     let lx = TREND.padL;
-    series.forEach(s => {
-      ctx.strokeStyle = s[1]; ctx.lineWidth = 2; ctx.setLineDash(s[3]); ctx.beginPath(); ctx.moveTo(lx, 7); ctx.lineTo(lx + 16, 7); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = '#8b98a5'; ctx.fillText(s[0], lx + 20, 11);
-      lx += ctx.measureText(s[0]).width + 36;
+    series.forEach(([name, color, dash], k) => {
+      if (k > 1 && !S.mask.some(m => m === 1)) return;
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(lx, 7); ctx.lineTo(lx + 16, 7); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#8b98a5'; ctx.fillText(name, lx + 20, 11);
+      lx += ctx.measureText(name).width + 36;
     });
   }
-  // คลิกวันในกราฟ -> ภาพเวกเตอร์ไปวันนั้น ที่เวลาเดียวกับแถวปัจจุบัน (หรือแถวที่ใกล้ที่สุดของวัน)
-  $('pfpTrend').addEventListener('click', e => {
-    const t = S.pfpTrend;
-    if (!S.ds || !t || !t.days.length) return;
-    const rect = e.currentTarget.getBoundingClientRect(), want = trendX(rect.width).day(e.clientX - rect.left);
-    const day = t.days.reduce((a, b) => (Math.abs(dayNum(b.key) - want) < Math.abs(dayNum(a.key) - want) ? b : a));
-    const r = S.dayRanges.find(x => x.key === day.key), at = S.ds.xmin[S.idx];
-    let best = r.start;
-    for (let i = r.start; i <= r.end; i++) if (Math.abs(S.ds.xmin[i] - at) < Math.abs(S.ds.xmin[best] - at)) best = i;
+  // คลิก -> ภาพเวกเตอร์ไปเวลานั้น (รายวัน = เวลาเดียวกับแถวปัจจุบันของวันนั้น) ; ลาก = เลื่อนกราฟ
+  function pickPfTrend(clientX) {
+    const t = S.pfpTrend, rect = $('pfpTrend').getBoundingClientRect(), [a, b] = trendWin();
+    if (!t.pts.length) return;
+    const want = a + (b - a) * (clientX - rect.left - TREND.padL) / (rect.width - TREND.padL - TREND.padR);
+    const p = t.pts.reduce((m, q) => (Math.abs(q.x - want) < Math.abs(m.x - want) ? q : m));
+    let best = p.i;
+    if (best == null) {
+      const r = S.dayRanges.find(x => x.key === p.key), at = S.ds.xmin[S.idx];
+      best = r.start;
+      for (let i = r.start; i <= r.end; i++) if (Math.abs(S.ds.xmin[i] - at) < Math.abs(S.ds.xmin[best] - at)) best = i;
+    }
     render(best); drawPfTrend();
     $('pfpTrendNote').textContent = `ภาพเวกเตอร์ด้านบนแสดง ${S.ds.tstr[best]}`;
+  }
+  let drag = null;
+  $('pfpTrend').addEventListener('pointerdown', e => {
+    if (!S.ds || e.button !== 0) return;
+    drag = { x: e.clientX, win: trendWin(), moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
   });
+  $('pfpTrend').addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, [a, b] = drag.win;
+    if (Math.abs(dx) > 4) drag.moved = true;
+    if (drag.moved) setTrendWin(a - dx / (e.currentTarget.clientWidth - TREND.padL - TREND.padR) * (b - a), b - a);
+  });
+  $('pfpTrend').addEventListener('pointerup', e => { if (drag && !drag.moved) pickPfTrend(e.clientX); drag = null; });
+  $('pfpTrend').addEventListener('pointercancel', () => { drag = null; });
+  $('pfpTrend').addEventListener('wheel', e => {
+    if (!S.ds || !(e.ctrlKey || e.metaKey)) return;         // ล้อเมาส์ปกติยังเลื่อนหน้าเว็บตามเดิม
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const at = Math.max(0, Math.min(1, (e.clientX - rect.left - TREND.padL) / (rect.width - TREND.padL - TREND.padR)));
+    zoomPfTrend(e.deltaY < 0 ? 0.8 : 1.25, at);
+  }, { passive: false });
+  $('trendIn').addEventListener('click', () => S.ds && zoomPfTrend(0.5, 0.5));
+  $('trendOut').addEventListener('click', () => S.ds && zoomPfTrend(2, 0.5));
+  $('trendAll').addEventListener('click', () => { if (!S.ds) return; S.trendWin = null; drawPfTrend(); });
+  $('trendPan').addEventListener('input', () => {
+    if (!S.ds) return;
+    const [a, b] = trendWin(), [lo, hi] = trendFull();
+    setTrendWin(lo + (hi - lo - (b - a)) * $('trendPan').value / 1000, b - a);
+  });
+  ['trendView', 'trendAgg'].forEach(id => $(id).addEventListener('change', () => S.ds && buildPfTrend()));
+  $('trendEst').addEventListener('change', () => { if (!S.ds) return; S.trendEst = $('trendEst').value; buildPfTrend(); });
 
   // ข้อความรายงาน : วันที่, V1, V3, PF1, PF3 ของ 3 ช่วง ตามการตั้งค่าปัจจุบันของการ์ด
   function reportText() {

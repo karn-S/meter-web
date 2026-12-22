@@ -304,12 +304,25 @@
     return Object.assign({ startIdx }, sets);
   }
 
-  // PF รายวันของ element R/B แบบถ่วงน้ำหนัก ΣP/ΣS (แถวที่แรงดันหรือกระแสเป็น 0 ไม่นับ ; วันที่ไม่มีแถวนับจะไม่อยู่ในผลลัพธ์)
+  // PF รายแถว (15 นาที) ของ element R/B ; กติกาการนับเหมือน pfDaily ; fix = null สำหรับแถวก่อนจุดพัง
+  function pfRows(ds, rec, cor, startIdx, include, cfg) {
+    cfg = cfg || PRESETS.orig;
+    const out = [];
+    for (let i = 0; i < ds.n; i++) {
+      const d = rec[i];
+      if (!(d.v1m > 0 && d.v3m > 0 && d.i1m > 0 && d.i3m > 0) || (include && !include(i))) continue;
+      const p = computeRecord(d, cfg, 1), f = i < startIdx ? null : (cor[i] === d ? p : computeRecord(cor[i], cfg, 1));
+      out.push({ i, raw: { R: p.R.pf, B: p.B.pf }, fix: f && { R: f.R.pf, B: f.B.pf } });
+    }
+    return out;
+  }
+
+  // PF รายวันของ element R/B แบบถ่วงน้ำหนัก ΣP/ΣS (rawMean/fixMean = เฉลี่ยรายแถว) (แถวที่แรงดันหรือกระแสเป็น 0 ไม่นับ ; วันที่ไม่มีแถวนับจะไม่อยู่ในผลลัพธ์)
   //   raw = ค่าที่บันทึกของทุกแถวในวันนั้น ; fix = เฉพาะวันที่มีแถวหลังจุดพัง (i >= startIdx) ใช้ค่าที่แก้แล้วกับแถวหลังจุดพัง ไม่งั้นเป็น null
   function pfDaily(ds, rec, cor, startIdx, include, cfg) {
     cfg = cfg || PRESETS.orig;
-    const mk = () => ({ RP: 0, RS: 0, BP: 0, BS: 0 });
-    const add = (a, p) => { a.RP += p.R.P; a.RS += p.R.S; a.BP += p.B.P; a.BS += p.B.S; };
+    const mk = () => ({ RP: 0, RS: 0, BP: 0, BS: 0, n: 0, Rs: 0, Bs: 0 });
+    const add = (a, p) => { a.RP += p.R.P; a.RS += p.R.S; a.BP += p.B.P; a.BS += p.B.S; a.n++; a.Rs += p.R.pf; a.Bs += p.B.pf; };
     const days = new Map();
     for (let i = 0; i < ds.n; i++) {
       const d = rec[i];
@@ -321,25 +334,22 @@
       if (i >= startIdx) { o.post = true; add(o.fix, cor[i] === d ? p : computeRecord(cor[i], cfg, 1)); } else add(o.fix, p);
     }
     const pf = a => ({ R: a.RS ? a.RP / a.RS : NaN, B: a.BS ? a.BP / a.BS : NaN });
-    return [...days.values()].map(o => ({ key: o.key, n: o.n, raw: pf(o.raw), fix: o.post ? pf(o.fix) : null }));
-  }
-
-  // มุมระหว่าง V กับ I ของ element (ผลจาก computeRole) สำหรับแสดงบนภาพ ; null = แรงดันหรือกระแสเป็น 0 (ไม่วาด)
-  //   theta = มุมที่ใช้คำนวณ P/Q (+ = I ล้าหลัง V) ; meas = มุมตามลูกศร I ที่วัดจริง ; differ = ต่างกันเกิน 10°
-  function elementAngle(r) {
-    if (!(r.Vm > 0 && r.Im > 0)) return null;
-    const theta = wrap180(r.Va - r.Ia), meas = wrap180(r.Va - r.Iad);
-    return { theta, meas, pf: r.pf, sense: theta < 0 ? 'lead' : 'lag', negP: r.P < 0, differ: Math.abs(wrap180(theta - meas)) > 10 };
+    const mean = a => ({ R: a.n ? a.Rs / a.n : NaN, B: a.n ? a.Bs / a.n : NaN });
+    return [...days.values()].map(o => ({ key: o.key, n: o.n, raw: pf(o.raw), rawMean: mean(o.raw), fix: o.post ? pf(o.fix) : null, fixMean: o.post ? mean(o.fix) : null }));
   }
 
   // pfByPhase ด้วยสูตร lag ที่กำหนด (est = 'pfavg' | 'angle') โดยไม่แตะ ds ; ใช้วาดกราฟทั้งสองสูตรพร้อมกัน
   //   mask/corr/healthy = ผลของ fixMask / ค่าตั้งการแก้ / healthyStats ที่หน้าเว็บใช้อยู่ (การจัดกลุ่มแถวไม่ขึ้นกับสูตร lag)
   //   ds ไม่มี PF_avg -> prepare บังคับเป็น 'angle' (ผลสองสูตรจึงเท่ากัน)
   function pfByPhaseEst(ds, est, iMode, mask, corr, healthy, startIdx, include, cfg) {
+    const s = pfSourcesEst(ds, est, iMode, mask, corr, healthy);
+    return pfByPhase(s.ds, s.rec, s.cor, startIdx, include, cfg);
+  }
+  function pfSourcesEst(ds, est, iMode, mask, corr, healthy) {
     const sh = Object.create(ds);              // สำเนาตื้น : prepare เขียน lag/มุมใหม่ลง sh เท่านั้น
     prepare(sh, est);
     const rec = recordedSources(sh, iMode);
-    return pfByPhase(sh, rec, correctedSources(rec, mask, corr, healthy), startIdx, include, cfg);
+    return { ds: sh, rec, cor: correctedSources(rec, mask, corr, healthy) };
   }
 
   // ------------------------------------------------------------------ วันธรรมดา / วันหยุด
@@ -636,7 +646,7 @@
   return {
     FIELDS, CLASS, CLASS_NAME, DEFAULT_CORR, PRESETS,
     norm360, wrap180, vecang, parseTime, fmtMin, fmtDay,
-    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, pfByPhaseEst, pfDaily, elementAngle, detectK,
+    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, pfByPhaseEst, pfDaily, pfSourcesEst, pfRows, detectK,
     HOLIDAYS, HOLIDAY_YEARS, isHoliday, dayFilter, uncoveredHolidayYears,
     classify, healthyStats, fixMask, fixVoltage, recordedSources, correctedSources,
     computeRole, computeRecord, aggregate, netKwh, netKvarh, runs,

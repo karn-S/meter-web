@@ -151,7 +151,6 @@
         </div>
       </div>
       <div class="field"><label>หมุนกรอบอ้างอิง (deg)</label><input type="number" id="globalRotate" value="0" step="15"></div>
-      <label class="check"><input type="checkbox" id="showPfAngle" checked> แสดงมุม PF</label>
       <div class="timelabel" id="timeLabel">--</div>
     </div>
 
@@ -214,12 +213,6 @@
         </div>
         <div class="readout" id="readoutHyp"></div>
       </div>
-    </div>
-
-    <div class="card" id="triCard">
-      <h2>สามเหลี่ยมกำลังต่อ element <span class="tag hyp">แถวที่เลือกอยู่ด้านบน</span></h2>
-      <p style="margin-top:0">แนวนอน = P (kW), แนวตั้ง = Q (kVAR ; ขึ้น = lag, ลง = lead), ด้านเฉียง = S (kVA) ; มุมที่จุดเริ่มคือ θ และ PF = P/S ; ทุกรูปใช้สเกลเดียวกัน · ก่อนแก้ = ค่าที่บันทึก (ภาพ 1.1) , หลังแก้ = ภาพ 1.2</p>
-      <div class="trigrid" id="triGrid"></div>
     </div>
 
     <div class="card" id="exCard">
@@ -295,8 +288,20 @@
       </div>
       <textarea id="pfpReportText" rows="7" readonly hidden></textarea>
 
-      <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">แนวโน้ม PF รายวัน (ถ่วงน้ำหนัก ΣP/ΣS) — เส้นทึบ = ค่าที่บันทึก, เส้นประ = หลังจุดพังแก้แล้ว, เส้นแนวตั้ง = เวลาที่เริ่มพัง ; ทุกวันในไฟล์ (ไม่ขึ้นกับช่วงอ้างอิง) ; คลิกวันเพื่อให้ภาพเวกเตอร์ด้านบนไปวันนั้น</p>
+      <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">แนวโน้ม PF ตลอดไฟล์ — เส้นทึบ = ค่าที่บันทึก, เส้นประ = หลังจุดพังแก้แล้ว, เส้นขาว = เวลาที่เริ่มพัง ; ไม่ขึ้นกับช่วงอ้างอิง ; <b>ลากเพื่อเลื่อน</b>, Ctrl + ล้อเมาส์เพื่อซูม, คลิกเพื่อให้ภาพเวกเตอร์ด้านบนไปเวลานั้น</p>
+      <div class="rangerow">
+        <span>ดูแบบ</span>
+        <select id="trendView"><option value="day">รายวัน</option><option value="row">เต็ม (ทุกแถว 15 นาที)</option></select>
+        <span>สูตร</span>
+        <select id="trendEst"><option value="pfavg">PF_avg + ควอดแรนต์จากมุม</option><option value="angle">cos(Angle) ตรง ๆ</option></select>
+        <span>ค่ารายวัน</span>
+        <select id="trendAgg"><option value="w">ถ่วงน้ำหนัก ΣP/ΣS</option><option value="mean">เฉลี่ยรายแถว</option></select>
+        <button id="trendIn" class="small">ซูมเข้า</button>
+        <button id="trendOut" class="small">ซูมออก</button>
+        <button id="trendAll" class="small">ทั้งหมด</button>
+      </div>
       <canvas id="pfpTrend" height="90"></canvas>
+      <input type="range" id="trendPan" min="0" max="1000" value="0" aria-label="เลื่อนกราฟตามเวลา">
       <div class="hint" id="pfpTrendNote"></div>
       <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">กราฟรายชั่วโมงแสดง 2 สูตรพร้อมกัน (ไม่ขึ้นกับสูตร lag ที่เลือก) ; ตารางด้านบน/ตารางรายชั่วโมง/CSV ใช้สูตรที่เลือก</p>
       <div class="chartgrid" id="pfpGridAvg">
