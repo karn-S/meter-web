@@ -304,6 +304,28 @@
     return Object.assign({ startIdx }, sets);
   }
 
+  // ภาพรวมกำลังรายวัน : P/Q ของ [R, B, รวม] ต่อวัน ; stat = 'mean' (kW เฉลี่ย) | 'max' (สูงสุดของช่วง 15 นาที) | 'energy' (kWh/kVARh ต่อวัน)
+  //   fix = null เมื่อทุกแถวของวันนั้นมีค่าหลังแก้เท่ากับค่าที่บันทึก
+  const powerOf = r => ({ P: [r.R.P, r.B.P, r.P_tot], Q: [r.R.Q, r.B.Q, r.Q_tot] });
+  const powerDiffers = (a, b) => [a.R.P - b.R.P, a.R.Q - b.R.Q, a.B.P - b.B.P, a.B.Q - b.B.Q].some(v => Math.abs(v) > 1e-9);
+  function powerDaily(ds, recP, corP, stat) {
+    const days = new Map();
+    const mk = () => ({ P: [0, 0, 0], Q: [0, 0, 0] });
+    const add = (acc, r, first) => {
+      const v = powerOf(r);
+      for (const k of ['P', 'Q']) v[k].forEach((x, j) => { acc[k][j] = stat === 'max' ? (first ? x : Math.max(acc[k][j], x)) : acc[k][j] + x; });
+    };
+    for (let i = 0; i < ds.n; i++) {
+      let o = days.get(ds.dayKey[i]);
+      if (!o) { o = { key: ds.dayKey[i], n: 0, changed: false, raw: mk(), fix: mk() }; days.set(o.key, o); }
+      add(o.raw, recP[i], !o.n); add(o.fix, corP[i], !o.n);
+      o.n++; o.changed = o.changed || powerDiffers(recP[i], corP[i]);
+    }
+    const hours = ds.intervalMin / 60;
+    const fin = (acc, n) => { const f = stat === 'max' ? 1 : stat === 'energy' ? hours : 1 / n; return { P: acc.P.map(v => v * f), Q: acc.Q.map(v => v * f) }; };
+    return [...days.values()].map(o => ({ key: o.key, n: o.n, raw: fin(o.raw, o.n), fix: o.changed ? fin(o.fix, o.n) : null }));
+  }
+
   // PF รายแถว (15 นาที) ของ element R/B ; กติกาการนับเหมือน pfDaily ; fix = null สำหรับแถวก่อนจุดพัง
   function pfRows(ds, rec, cor, startIdx, include, cfg) {
     cfg = cfg || PRESETS.orig;
@@ -646,7 +668,7 @@
   return {
     FIELDS, CLASS, CLASS_NAME, DEFAULT_CORR, PRESETS,
     norm360, wrap180, vecang, parseTime, fmtMin, fmtDay,
-    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, pfByPhaseEst, pfDaily, pfSourcesEst, pfRows, detectK,
+    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, pfByPhaseEst, pfDaily, pfSourcesEst, pfRows, powerDaily, powerOf, powerDiffers, detectK,
     HOLIDAYS, HOLIDAY_YEARS, isHoliday, dayFilter, uncoveredHolidayYears,
     classify, healthyStats, fixMask, fixVoltage, recordedSources, correctedSources,
     computeRole, computeRecord, aggregate, netKwh, netKvarh, runs,

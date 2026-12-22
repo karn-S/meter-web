@@ -15,7 +15,7 @@
     iMode: 'avg', est: 'pfavg', K: 1000, kSource: 'ค่าเริ่มต้น',
     preset: 'orig', cfg: clone(E.PRESETS.orig),
     corr: E.sanitizeCorr({ auto: false }),      // ไม่แก้ Y-open เอง : ผู้ใช้กดปุ่ม "แก้ Y-open" (มีป้ายเตือนเมื่อพบ Y-open ที่ยังไม่แก้)
-    pfpStart: null, refFrom: '', refTo: '', trendEst: '', trendWin: null, pfpDay: 'all', pfpWiring: false, pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
+    pfpStart: null, refFrom: '', refTo: '', trendEst: '', pfpDay: 'all', pfpWiring: false, pfp: null, vfull: 125, ifull: 3, ifullAuto: 3, dayRanges: [], idx: 0, meter: '',
   };
 
   // ============================================================ ข้อความสถานะ
@@ -92,7 +92,7 @@
     S.idx = Math.min(S.idx, ds.n - 1);
     $('slider').value = S.idx;
 
-    S.refFrom = S.refTo = ''; S.trendEst = ''; S.trendWin = null;
+    S.refFrom = S.refTo = ''; S.trendEst = ''; pfChart.win = ovChart.win = null;
     for (const id of ['pfpRefFrom', 'pfpRefTo']) { $(id).value = ''; $(id).min = ds.dayKeys[0]; $(id).max = ds.dayKeys[ds.dayKeys.length - 1]; }
 
     $('emptyState').hidden = true; $('app').hidden = false;
@@ -117,7 +117,7 @@
   function refreshCorrection() { if (!S.ds) return; stageCorrection(); stagePower(); renderAll(); }
   function refreshPower() { if (!S.ds) return; stagePower(); renderAll(); }
   function renderAll() {
-    renderCorrSummary(); buildTimelineBase(); render(S.idx); renderDayCharts(); renderPfCompare(); renderPfPhases(); renderEnergy(); drawEvChart();
+    renderCorrSummary(); buildTimelineBase(); render(S.idx); renderDayCharts(); buildPowerOverview(); renderPfCompare(); renderPfPhases(); renderEnergy(); drawEvChart();
   }
 
   // ============================================================ ตารางจับคู่คอลัมน์
@@ -677,6 +677,50 @@
     else clearInterval(dayTimer);
   });
 
+  // ============================================================ ภาพรวม kW / kVAR ตลอดไฟล์
+  // v = [R, B, Total (บันทึก), R, B, Total (หลังแก้)] ; ค่าหลังแก้เป็น NaN เมื่อไม่ต่างจากที่บันทึก
+  function buildPowerOverview() {
+    const ds = S.ds, view = $('ovView').value, stat = $('ovStat').value;
+    const vals = (raw, fix, k) => raw[k].concat(fix ? fix[k] : [NaN, NaN, NaN]);
+    let rows;
+    if (view === 'row') {
+      rows = S.recP.map((r, i) => ({ x: ds.tmin[i], i, raw: E.powerOf(r), fix: E.powerDiffers(r, S.corP[i]) ? E.powerOf(S.corP[i]) : null }));
+    } else {
+      rows = E.powerDaily(ds, S.recP, S.corP, stat).map(d => ({ x: dayNum(d.key) * 1440 + 720, key: d.key, raw: d.raw, fix: d.fix }));
+    }
+    S.ov = { gap: view === 'row' ? ds.intervalMin * 1.5 : 1440, P: rows.map(r => ({ x: r.x, i: r.i, key: r.key, v: vals(r.raw, r.fix, 'P') })), Q: rows.map(r => ({ x: r.x, i: r.i, key: r.key, v: vals(r.raw, r.fix, 'Q') })) };
+    const energy = view === 'day' && stat === 'energy';
+    const what = view === 'row' ? 'ทุกแถว 15 นาที' : { mean: 'เฉลี่ยรายวัน', max: 'สูงสุดรายวัน', energy: 'ต่อวัน' }[stat];
+    $('ovTitleP').textContent = `${energy ? 'kWh' : 'kW'} — ${what}`;
+    $('ovTitleQ').textContent = `${energy ? 'kVARh' : 'kVAR'} — ${what}`;
+    $('ovStat').disabled = view === 'row';
+    ovChart.draw();
+  }
+  function ovSeries() {
+    const on = ['ovR', 'ovB', 'ovT'].map(id => $(id).checked), names = ['R', 'B', 'Total'], colors = ['#4fc3f7', '#7ee787', '#ffb454'], fixColors = ['#b18cff', '#f2e35c', '#ff5d5d'];
+    return [0, 1, 2, 3, 4, 5].filter(k => on[k % 3]).map(k => (k < 3
+      ? { k, name: names[k], color: colors[k], dash: [] }
+      : { k, name: names[k - 3] + ' หลังแก้', color: fixColors[k - 3], dash: [5, 3] }));
+  }
+  const ovChart = timeChart({
+    pan: 'ovPan', zoomIn: 'ovIn', zoomOut: 'ovOut', all: 'ovAll',
+    plots: () => {
+      if (!S.ov) return [];
+      const marks = [{ x: dayNum(S.dayRanges[+daySlider.value].key) * 1440 + 720, color: '#8b98a5' }], series = ovSeries();
+      return [['ovPChart', S.ov.P], ['ovQChart', S.ov.Q]].map(([id, pts]) => ({ cv: $(id), pts, gap: S.ov.gap, series, range: null, marks }));
+    },
+    // คลิก -> กราฟรายวันด้านล่างไปวันนั้น
+    onPick: (x, cv) => {
+      const p = nearest(cv.id === 'ovPChart' ? S.ov.P : S.ov.Q, x);
+      const key = p.key || S.ds.dayKey[p.i];
+      daySlider.value = S.dayRanges.findIndex(d => d.key === key);
+      renderDayCharts(); ovChart.draw();
+    },
+  });
+  ['ovPChart', 'ovQChart'].forEach(id => ovChart.bind($(id)));
+  ['ovView', 'ovStat'].forEach(id => $(id).addEventListener('change', () => S.ds && buildPowerOverview()));
+  ['ovR', 'ovB', 'ovT'].forEach(id => $(id).addEventListener('change', () => ovChart.draw()));
+
   // ============================================================ PF แต่ละเฟส เฉลี่ย 3 ช่วง
   const PFP_DAY_NAME = { all: 'ทุกวัน', wd: 'วันธรรมดา', hol: 'วันหยุด' };
   const PFP_SETS = [['pre', '1 ก่อนพัง', '#4fd67a', []], ['raw', '2 หลังพัง (ดิบ)', '#ff5d5d', []], ['fix', '3 หลังพัง แก้แล้ว', '#5aa9ff', [5, 4]]];
@@ -742,7 +786,130 @@
     buildPfTrend();
   }
   const dayNum = k => Date.parse(k + 'T00:00:00Z') / 86400000;
-  const TREND = { padL: 40, padR: 10 };
+  // ============================================================ กราฟตามเวลาตลอดไฟล์ (เลื่อน / ซูม / คลิก) ใช้ร่วมกันระหว่าง PF และ kW/kVAR
+  const fullWin = () => [dayNum(S.ds.dayKeys[0]) * 1440, (dayNum(S.ds.dayKeys[S.ds.dayKeys.length - 1]) + 1) * 1440];
+  // plots() คืน [{cv, pts:[{x (นาที), v:[...]}], gap, series:[{k (ดัชนีใน v), name, color, dash}], range: [lo, hi] | null = อัตโนมัติ, marks:[{x, color}]}]
+  function timeChart({ plots, pan, zoomIn, zoomOut, all, onPick }) {
+    const PL = 46, PR = 10;
+    const api = { win: null };                              // null = ทั้งไฟล์
+    const win = () => api.win || fullWin();
+    const setWin = (a, span) => {                           // กว้างอย่างน้อย 1 วัน และไม่เกินข้อมูลทั้งไฟล์
+      const [lo, hi] = fullWin();
+      span = Math.max(1440, Math.min(hi - lo, span));
+      a = Math.max(lo, Math.min(hi - span, a));
+      api.win = span >= hi - lo ? null : [a, a + span];
+      api.draw();
+    };
+    const zoom = (factor, at) => {                          // at = ตำแหน่งที่ตรึงไว้ (0–1 ของความกว้างกราฟ)
+      const [a, b] = win(), span = Math.max(1440, (b - a) * factor);
+      setWin(a + (b - a) * at - span * at, span);
+    };
+    const fracAt = (cv, clientX) => { const r = cv.getBoundingClientRect(); return (clientX - r.left - PL) / (r.width - PL - PR); };
+    api.draw = () => {
+      if (!S.ds) return;
+      const [a, b] = win(), [lo, hi] = fullWin();
+      $(pan).disabled = !api.win;
+      $(pan).value = api.win ? Math.round((a - lo) / (hi - lo - (b - a)) * 1000) : 0;
+      plots().forEach(p => drawPlot(p, a, b));
+    };
+    function drawPlot({ cv, pts: all_, gap, series, range, marks }, a, b) {
+      const ctx = cv.getContext('2d'), w = cv.clientWidth, h = 260, dpr = window.devicePixelRatio || 1;
+      cv.width = w * dpr; cv.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+      const pts = all_.filter((p, k) => (p.x >= a || (all_[k + 1] && all_[k + 1].x >= a)) && (p.x <= b || (all_[k - 1] && all_[k - 1].x <= b)));
+      let yMin = range ? range[0] : 0, yMax = range ? range[1] : 0;
+      if (!range) {                                         // สเกลตั้งตามข้อมูลที่มองเห็น (รวม 0 เสมอ)
+        for (const p of pts) for (const s of series) { const v = p.v[s.k]; if (v < yMin) yMin = v; if (v > yMax) yMax = v; }
+        const pad = (yMax - yMin || 1) * 0.06; if (yMin < 0) yMin -= pad; yMax += pad;
+      }
+      const padT = 18, plotH = h - padT - 24, pw = w - PL - PR;
+      const px = m => PL + pw * (m - a) / (b - a), py = v => padT + plotH * (1 - (v - yMin) / (yMax - yMin));
+      ctx.lineWidth = 1; ctx.font = '10px monospace';
+      const grid = v => {
+        ctx.strokeStyle = v === 0 ? '#3a4552' : '#243040'; ctx.beginPath(); ctx.moveTo(PL, py(v)); ctx.lineTo(w - PR, py(v)); ctx.stroke();
+        ctx.fillStyle = '#5a6774'; ctx.fillText(range ? v.toFixed(1) : fmtTick(v, yMax - yMin), 4, py(v) + 3);
+      };
+      if (range) for (let v = yMin; v <= yMax + 0.001; v += 0.5) grid(v);
+      else { const step = E.niceCeiling((yMax - yMin) / 4); for (let v = Math.ceil(yMin / step) * step; v <= yMax; v += step) grid(v); }
+      // ป้ายแกนเวลา : ระยะห่างเป็นเดือน / วัน / ชั่วโมง ตามความกว้างที่มองเห็น
+      const span = (b - a) / 1440;
+      const stepMin = [60, 180, 360, 720, 1440, 2880, 10080, 20160, 43830, 87660, 175320].find(s => s / (b - a) * pw >= 80) || 525960;
+      const label = m => { const s = E.fmtMin(m); return span > 120 ? s.slice(0, 7) : stepMin >= 1440 ? s.slice(5, 10) : s.slice(5, 16); };
+      ctx.fillStyle = '#5a6774';
+      for (let m = Math.ceil(a / stepMin) * stepMin; m <= b; m += stepMin) ctx.fillText(label(m), Math.min(px(m), w - 66), h - 6);
+
+      ctx.save(); ctx.beginPath(); ctx.rect(PL, padT - 2, pw, plotH + 4); ctx.clip();
+      const dense = pts.length > pw * 2;                    // จุดแน่นกว่าพิกเซล -> วาดช่วง ต่ำสุด–สูงสุด ของแต่ละพิกเซล
+      for (const s of series) {
+        ctx.strokeStyle = ctx.fillStyle = s.color; ctx.lineWidth = dense ? 1 : 1.5; ctx.setLineDash(dense ? [] : s.dash); ctx.beginPath();
+        if (dense) {
+          let col = null, mn = 0, mx = 0;
+          const flush = () => { if (col !== null) { ctx.moveTo(col + 0.5, py(mx)); ctx.lineTo(col + 0.5, py(mn) + 1); } };
+          for (const p of pts) {
+            const v = p.v[s.k];
+            if (!isFinite(v)) continue;
+            const x = Math.floor(px(p.x));
+            if (x !== col) { flush(); col = x; mn = mx = v; } else { mn = Math.min(mn, v); mx = Math.max(mx, v); }
+          }
+          flush();
+        } else {
+          let prev = null;
+          for (const p of pts) {
+            const v = p.v[s.k];
+            if (!isFinite(v)) { prev = null; continue; }
+            if (prev !== null && p.x - prev <= gap) ctx.lineTo(px(p.x), py(v));
+            else { ctx.moveTo(px(p.x), py(v)); ctx.fillRect(px(p.x) - 1, py(v) - 1, 2, 2); }
+            prev = p.x;
+          }
+        }
+        ctx.stroke(); ctx.setLineDash([]);
+      }
+      for (const m of marks) { ctx.strokeStyle = m.color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px(m.x), padT); ctx.lineTo(px(m.x), padT + plotH); ctx.stroke(); }
+      ctx.restore();
+      let lx = PL;
+      for (const s of series) {
+        if (!all_.some(p => isFinite(p.v[s.k]))) continue;
+        ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.setLineDash(s.dash); ctx.beginPath(); ctx.moveTo(lx, 7); ctx.lineTo(lx + 16, 7); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = '#8b98a5'; ctx.fillText(s.name, lx + 20, 11);
+        lx += ctx.measureText(s.name).width + 36;
+      }
+    }
+    // ลาก = เลื่อน ; คลิก (ไม่ลาก) = เลือกจุดที่ใกล้ที่สุด ; Ctrl + ล้อเมาส์ = ซูม (ล้อปกติยังเลื่อนหน้าเว็บ)
+    api.bind = cv => {
+      let drag = null;
+      cv.addEventListener('pointerdown', e => {
+        if (!S.ds || e.button !== 0) return;
+        drag = { x: e.clientX, win: win(), moved: false };
+        cv.setPointerCapture(e.pointerId);
+      });
+      cv.addEventListener('pointermove', e => {
+        if (!drag) return;
+        const dx = e.clientX - drag.x, [a, b] = drag.win;
+        if (Math.abs(dx) > 4) drag.moved = true;
+        if (drag.moved) setWin(a - dx / (cv.clientWidth - PL - PR) * (b - a), b - a);
+      });
+      cv.addEventListener('pointerup', e => {
+        if (drag && !drag.moved) { const [a, b] = win(); onPick(a + (b - a) * fracAt(cv, e.clientX), cv); }
+        drag = null;
+      });
+      cv.addEventListener('pointercancel', () => { drag = null; });
+      cv.addEventListener('wheel', e => {
+        if (!S.ds || !(e.ctrlKey || e.metaKey)) return;
+        e.preventDefault();
+        zoom(e.deltaY < 0 ? 0.8 : 1.25, Math.max(0, Math.min(1, fracAt(cv, e.clientX))));
+      }, { passive: false });
+    };
+    $(zoomIn).addEventListener('click', () => S.ds && zoom(0.5, 0.5));
+    $(zoomOut).addEventListener('click', () => S.ds && zoom(2, 0.5));
+    $(all).addEventListener('click', () => { if (!S.ds) return; api.win = null; api.draw(); });
+    $(pan).addEventListener('input', () => {
+      if (!S.ds) return;
+      const [a, b] = win(), [lo, hi] = fullWin();
+      setWin(lo + (hi - lo - (b - a)) * $(pan).value / 1000, b - a);
+    });
+    return api;
+  }
+  const nearest = (pts, x) => pts.reduce((m, q) => (Math.abs(q.x - x) < Math.abs(m.x - x) ? q : m));
+
   // เตรียมจุดของกราฟ : x = นาที (รายวัน = กลางวันของวันนั้น) , v = [PF1, PF3, PF1 แก้, PF3 แก้]
   function buildPfTrend() {
     const t = S.pfpTrend, ds = S.ds;
@@ -762,129 +929,35 @@
       t.pts = E.pfDaily(s.ds, s.rec, s.cor, t.start, t.include, t.cfg).map(d => ({ x: dayNum(d.key) * 1440 + 720, key: d.key, v: mean ? vals(d.rawMean, d.fixMean) : vals(d.raw, d.fix) }));
     }
     $('pfpTrendNote').textContent = fixed ? '' : 'ยังไม่ได้แก้ Y-open : จึงไม่มีเส้นประ (กดปุ่ม "แก้ Y-open" ด้านบน)';
-    drawPfTrend();
+    pfChart.draw();
   }
-  const trendFull = () => [dayNum(S.ds.dayKeys[0]) * 1440, (dayNum(S.ds.dayKeys[S.ds.dayKeys.length - 1]) + 1) * 1440];
-  // ตั้งช่วงที่มองเห็น (นาที) : กว้างอย่างน้อย 1 วัน และไม่เกินข้อมูลทั้งไฟล์
-  function setTrendWin(a, span) {
-    const [lo, hi] = trendFull();
-    span = Math.max(1440, Math.min(hi - lo, span));
-    a = Math.max(lo, Math.min(hi - span, a));
-    S.trendWin = span >= hi - lo ? null : [a, a + span];
-    drawPfTrend();
-  }
-  const trendWin = () => S.trendWin || trendFull();
-  function zoomPfTrend(factor, at) {                       // at = ตำแหน่งที่ตรึงไว้ (0–1 ของความกว้างกราฟ)
-    const [a, b] = trendWin(), span = Math.max(1440, (b - a) * factor);
-    setTrendWin(a + (b - a) * at - span * at, span);
-  }
-  function drawPfTrend() {
-    const t = S.pfpTrend, cv = $('pfpTrend');
-    if (!t || !t.pts) return;
-    const ctx = cv.getContext('2d'), w = cv.clientWidth, h = 260, dpr = window.devicePixelRatio || 1;
-    cv.width = w * dpr; cv.height = h * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-    const [a, b] = trendWin(), [lo, hi] = trendFull();
-    $('trendPan').disabled = !S.trendWin;
-    $('trendPan').value = S.trendWin ? Math.round((a - lo) / (hi - lo - (b - a)) * 1000) : 0;
-    const padT = 18, plotH = h - padT - 24, pw = w - TREND.padL - TREND.padR;
-    const px = m => TREND.padL + pw * (m - a) / (b - a), py = v => padT + plotH * (1 - (v + 1) / 2);
-    ctx.lineWidth = 1; ctx.font = '10px monospace';
-    for (let v = -1; v <= 1.001; v += 0.5) {
-      ctx.strokeStyle = v === 0 ? '#3a4552' : '#243040'; ctx.beginPath(); ctx.moveTo(TREND.padL, py(v)); ctx.lineTo(w - TREND.padR, py(v)); ctx.stroke();
-      ctx.fillStyle = '#5a6774'; ctx.fillText(v.toFixed(1), 6, py(v) + 3);
-    }
-    // ป้ายแกนเวลา : ระยะห่างเป็นเดือน / วัน / ชั่วโมง ตามความกว้างที่มองเห็น
-    const span = (b - a) / 1440;
-    const stepMin = [60, 180, 360, 720, 1440, 2880, 10080, 20160, 43830, 87660, 175320].find(s => s / (b - a) * pw >= 80) || 525960;
-    const label = m => { const s = E.fmtMin(m); return span > 120 ? s.slice(0, 7) : stepMin >= 1440 ? s.slice(5, 10) : s.slice(5, 16); };
-    ctx.fillStyle = '#5a6774';
-    for (let m = Math.ceil(a / stepMin) * stepMin; m <= b; m += stepMin) ctx.fillText(label(m), Math.min(px(m), w - 66), h - 6);
-
-    ctx.save(); ctx.beginPath(); ctx.rect(TREND.padL, padT - 2, pw, plotH + 4); ctx.clip();
-    const pts = t.pts.filter((p, k) => (p.x >= a || (t.pts[k + 1] && t.pts[k + 1].x >= a)) && (p.x <= b || (t.pts[k - 1] && t.pts[k - 1].x <= b)));
-    const dense = pts.length > pw * 2;                       // จุดแน่นกว่าพิกเซล -> วาดช่วง ต่ำสุด–สูงสุด ของแต่ละพิกเซล
-    const series = [['PF1 บันทึก', '#ff5d5d', []], ['PF3 บันทึก', '#4fd67a', []], ['PF1 แก้แล้ว', '#ffb454', [5, 3]], ['PF3 แก้แล้ว', '#5aa9ff', [5, 3]]];
-    series.forEach(([, color, dash], k) => {
-      ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = dense ? 1 : 1.5; ctx.setLineDash(dense ? [] : dash); ctx.beginPath();
-      let prev = null;
-      if (dense) {
-        let col = null, mn = 0, mx = 0;
-        const flush = () => { if (col !== null) { ctx.moveTo(col + 0.5, py(mx)); ctx.lineTo(col + 0.5, py(mn) + 1); } };
-        for (const p of pts) {
-          const v = p.v[k];
-          if (!isFinite(v)) continue;
-          const x = Math.floor(px(p.x));
-          if (x !== col) { flush(); col = x; mn = mx = v; } else { mn = Math.min(mn, v); mx = Math.max(mx, v); }
-        }
-        flush();
-      } else {
-        pts.forEach(p => {
-          const v = p.v[k];
-          if (!isFinite(v)) { prev = null; return; }
-          if (prev !== null && p.x - prev <= t.gap) ctx.lineTo(px(p.x), py(v));
-          else { ctx.moveTo(px(p.x), py(v)); ctx.fillRect(px(p.x) - 1, py(v) - 1, 2, 2); }
-          prev = p.x;
-        });
+  const PF_SERIES = [['PF1 บันทึก', '#ff5d5d', []], ['PF3 บันทึก', '#4fd67a', []], ['PF1 แก้แล้ว', '#ffb454', [5, 3]], ['PF3 แก้แล้ว', '#5aa9ff', [5, 3]]]
+    .map(([name, color, dash], k) => ({ k, name, color, dash }));
+  const pfChart = timeChart({
+    pan: 'trendPan', zoomIn: 'trendIn', zoomOut: 'trendOut', all: 'trendAll',
+    plots: () => {
+      const t = S.pfpTrend, ds = S.ds;
+      if (!t || !t.pts) return [];
+      const marks = [{ x: ds.tmin[S.idx], color: '#8b98a5' }];
+      if (t.start < ds.n) marks.unshift({ x: ds.tmin[t.start], color: '#ffffff' });
+      return [{ cv: $('pfpTrend'), pts: t.pts, gap: t.gap, series: PF_SERIES, range: [-1, 1], marks }];
+    },
+    // คลิก -> ภาพเวกเตอร์ไปเวลานั้น (รายวัน = เวลาเดียวกับแถวปัจจุบันของวันนั้น)
+    onPick: x => {
+      const t = S.pfpTrend;
+      if (!t.pts.length) return;
+      const p = nearest(t.pts, x);
+      let best = p.i;
+      if (best == null) {
+        const r = S.dayRanges.find(d => d.key === p.key), at = S.ds.xmin[S.idx];
+        best = r.start;
+        for (let i = r.start; i <= r.end; i++) if (Math.abs(S.ds.xmin[i] - at) < Math.abs(S.ds.xmin[best] - at)) best = i;
       }
-      ctx.stroke(); ctx.setLineDash([]);
-    });
-    const ds = S.ds;
-    const mark = (m, color) => { ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px(m), padT); ctx.lineTo(px(m), padT + plotH); ctx.stroke(); };
-    if (t.start < ds.n) mark(ds.tmin[t.start], '#ffffff');
-    mark(ds.tmin[S.idx], '#8b98a5');
-    ctx.restore();
-    let lx = TREND.padL;
-    series.forEach(([name, color, dash], k) => {
-      if (k > 1 && !S.mask.some(m => m === 1)) return;
-      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(lx, 7); ctx.lineTo(lx + 16, 7); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = '#8b98a5'; ctx.fillText(name, lx + 20, 11);
-      lx += ctx.measureText(name).width + 36;
-    });
-  }
-  // คลิก -> ภาพเวกเตอร์ไปเวลานั้น (รายวัน = เวลาเดียวกับแถวปัจจุบันของวันนั้น) ; ลาก = เลื่อนกราฟ
-  function pickPfTrend(clientX) {
-    const t = S.pfpTrend, rect = $('pfpTrend').getBoundingClientRect(), [a, b] = trendWin();
-    if (!t.pts.length) return;
-    const want = a + (b - a) * (clientX - rect.left - TREND.padL) / (rect.width - TREND.padL - TREND.padR);
-    const p = t.pts.reduce((m, q) => (Math.abs(q.x - want) < Math.abs(m.x - want) ? q : m));
-    let best = p.i;
-    if (best == null) {
-      const r = S.dayRanges.find(x => x.key === p.key), at = S.ds.xmin[S.idx];
-      best = r.start;
-      for (let i = r.start; i <= r.end; i++) if (Math.abs(S.ds.xmin[i] - at) < Math.abs(S.ds.xmin[best] - at)) best = i;
-    }
-    render(best); drawPfTrend();
-    $('pfpTrendNote').textContent = `ภาพเวกเตอร์ด้านบนแสดง ${S.ds.tstr[best]}`;
-  }
-  let drag = null;
-  $('pfpTrend').addEventListener('pointerdown', e => {
-    if (!S.ds || e.button !== 0) return;
-    drag = { x: e.clientX, win: trendWin(), moved: false };
-    e.currentTarget.setPointerCapture(e.pointerId);
+      render(best); pfChart.draw();
+      $('pfpTrendNote').textContent = `ภาพเวกเตอร์ด้านบนแสดง ${S.ds.tstr[best]}`;
+    },
   });
-  $('pfpTrend').addEventListener('pointermove', e => {
-    if (!drag) return;
-    const dx = e.clientX - drag.x, [a, b] = drag.win;
-    if (Math.abs(dx) > 4) drag.moved = true;
-    if (drag.moved) setTrendWin(a - dx / (e.currentTarget.clientWidth - TREND.padL - TREND.padR) * (b - a), b - a);
-  });
-  $('pfpTrend').addEventListener('pointerup', e => { if (drag && !drag.moved) pickPfTrend(e.clientX); drag = null; });
-  $('pfpTrend').addEventListener('pointercancel', () => { drag = null; });
-  $('pfpTrend').addEventListener('wheel', e => {
-    if (!S.ds || !(e.ctrlKey || e.metaKey)) return;         // ล้อเมาส์ปกติยังเลื่อนหน้าเว็บตามเดิม
-    e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const at = Math.max(0, Math.min(1, (e.clientX - rect.left - TREND.padL) / (rect.width - TREND.padL - TREND.padR)));
-    zoomPfTrend(e.deltaY < 0 ? 0.8 : 1.25, at);
-  }, { passive: false });
-  $('trendIn').addEventListener('click', () => S.ds && zoomPfTrend(0.5, 0.5));
-  $('trendOut').addEventListener('click', () => S.ds && zoomPfTrend(2, 0.5));
-  $('trendAll').addEventListener('click', () => { if (!S.ds) return; S.trendWin = null; drawPfTrend(); });
-  $('trendPan').addEventListener('input', () => {
-    if (!S.ds) return;
-    const [a, b] = trendWin(), [lo, hi] = trendFull();
-    setTrendWin(lo + (hi - lo - (b - a)) * $('trendPan').value / 1000, b - a);
-  });
+  pfChart.bind($('pfpTrend'));
   ['trendView', 'trendAgg'].forEach(id => $(id).addEventListener('change', () => S.ds && buildPfTrend()));
   $('trendEst').addEventListener('change', () => { if (!S.ds) return; S.trendEst = $('trendEst').value; buildPfTrend(); });
 
@@ -1105,7 +1178,7 @@
   }
   $('cmpState').addEventListener('change', () => S.ds && drawPfCmpChart());
   ['statFrom', 'statTo'].forEach(id => $(id).addEventListener('change', drawEvChart));
-  window.addEventListener('resize', () => { if (S.ds) { buildTimelineBase(); drawTimeline(); renderDayCharts(); drawEvChart(); drawPfCmpChart(); drawPfPhaseCharts(); drawPfTrend(); } });
+  window.addEventListener('resize', () => { if (S.ds) { buildTimelineBase(); drawTimeline(); renderDayCharts(); drawEvChart(); drawPfCmpChart(); drawPfPhaseCharts(); pfChart.draw(); ovChart.draw(); } });
 
   // ============================================================ เริ่มต้น
   configToInputs(E.PRESETS.orig); presetSelect.value = 'orig'; corrToInputs();

@@ -224,6 +224,25 @@
 
     <div class="card">
       <h2>kW / kVAR รายวัน (วันนับตามเวลาเริ่มช่วง) <span><span class="tag orig" style="margin-right:4px;">เส้นทึบ = บันทึกเดิม</span><span class="tag hyp">เส้นประ = หลังแก้ไข</span></span></h2>
+      <p style="margin:0 0 6px;"><b>ภาพรวมทั้งไฟล์</b> — เส้นทึบ = บันทึกเดิม, เส้นประ = หลังแก้ไข (ขึ้นเฉพาะช่วงที่ค่าเปลี่ยน) ; <b>ลากเพื่อเลื่อน</b>, Ctrl + ล้อเมาส์เพื่อซูม, คลิกเพื่อดูวันนั้นในกราฟรายวันด้านล่าง</p>
+      <div class="rangerow">
+        <span>ดูแบบ</span>
+        <select id="ovView"><option value="day">รายวัน</option><option value="row">เต็ม (ทุกแถว 15 นาที)</option></select>
+        <span>ค่ารายวัน</span>
+        <select id="ovStat"><option value="mean">เฉลี่ย (kW / kVAR)</option><option value="max">สูงสุด (kW / kVAR)</option><option value="energy">พลังงาน (kWh / kVARh)</option></select>
+        <label><input type="checkbox" id="ovR" checked> R</label>
+        <label><input type="checkbox" id="ovB" checked> B</label>
+        <label><input type="checkbox" id="ovT" checked> Total</label>
+        <button id="ovIn" class="small">ซูมเข้า</button>
+        <button id="ovOut" class="small">ซูมออก</button>
+        <button id="ovAll" class="small">ทั้งหมด</button>
+      </div>
+      <p style="margin:0 0 4px; font-size:11px;" id="ovTitleP">kW</p>
+      <canvas class="tchart" id="ovPChart" height="90"></canvas>
+      <p style="margin:8px 0 4px; font-size:11px;" id="ovTitleQ">kVAR</p>
+      <canvas class="tchart" id="ovQChart" height="90"></canvas>
+      <input type="range" id="ovPan" min="0" max="1000" value="0" aria-label="เลื่อนกราฟภาพรวมตามเวลา">
+      <p style="margin:14px 0 6px;"><b>รายวัน</b></p>
       <div class="controls" style="margin-bottom:12px;">
         <div class="grow">
           <label>วันที่ (<span id="dayIdxLabel">0</span> / <span id="dayIdxMax">0</span>)</label>
@@ -300,7 +319,7 @@
         <button id="trendOut" class="small">ซูมออก</button>
         <button id="trendAll" class="small">ทั้งหมด</button>
       </div>
-      <canvas id="pfpTrend" height="90"></canvas>
+      <canvas class="tchart" id="pfpTrend" height="90"></canvas>
       <input type="range" id="trendPan" min="0" max="1000" value="0" aria-label="เลื่อนกราฟตามเวลา">
       <div class="hint" id="pfpTrendNote"></div>
       <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">กราฟรายชั่วโมงแสดง 2 สูตรพร้อมกัน (ไม่ขึ้นกับสูตร lag ที่เลือก) ; ตารางด้านบน/ตารางรายชั่วโมง/CSV ใช้สูตรที่เลือก</p>
