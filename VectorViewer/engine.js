@@ -278,14 +278,16 @@
   //   rec/cor = ผลของ recordedSources / correctedSources (แถวที่ไม่ถูกแก้ cor[i] === rec[i])
   //   include(i) (ไม่บังคับ) = นับเฉพาะแถวที่คืนค่าจริง เช่น dayFilter(ds, 'wd'|'hol') ; ไม่ใส่ = ทุกแถว
   //   days = จำนวนวัน (ตาม ds.dayKey) ที่มีแถวถูกนับในช่วงนั้น
+  //   v1/v3 = ผลรวมแรงดัน U1/U3 (ช่วง fix ใช้ค่าที่แก้แล้ว) ; first/last = ดัชนีแถวแรก/สุดท้ายที่ถูกนับ
   //   cfg (ไม่บังคับ) = สมมติฐานการต่อสาย (รูปแบบเดียวกับ PRESETS) ใช้กับ **ทุกช่วงและทุกแถว** เหมือนภาพ 1.2 ; ไม่ใส่ = PRESETS.orig (ตามที่บันทึก)
   function pfByPhase(ds, rec, cor, startIdx, include, cfg) {
     cfg = cfg || PRESETS.orig;
-    const mk = () => ({ n: 0, days: new Set(), R: { s: 0, P: 0, S: 0 }, B: { s: 0, P: 0, S: 0 }, rep: { R: 0, B: 0, n: 0 },
+    const mk = () => ({ n: 0, days: new Set(), v1: 0, v3: 0, first: -1, last: -1, R: { s: 0, P: 0, S: 0 }, B: { s: 0, P: 0, S: 0 }, rep: { R: 0, B: 0, n: 0 },
                         h: Array.from({ length: 24 }, () => ({ n: 0, R: 0, B: 0 })) });
     const sets = { pre: mk(), raw: mk(), fix: mk() };
-    const add = (o, i, p) => {
+    const add = (o, i, p, d) => {
       o.n++; o.days.add(ds.dayKey[i]);
+      o.v1 += d.v1m; o.v3 += d.v3m; if (o.first < 0) o.first = i; o.last = i;
       o.R.s += p.R.pf; o.R.P += p.R.P; o.R.S += p.R.S; o.B.s += p.B.pf; o.B.P += p.B.P; o.B.S += p.B.S;
       if (isFinite(ds.pf1avg[i]) && isFinite(ds.pf3avg[i])) { o.rep.R += ds.pf1avg[i]; o.rep.B += ds.pf3avg[i]; o.rep.n++; }
       const H = o.h[parseInt(ds.tstr[i].slice(11, 13), 10)];
@@ -295,11 +297,39 @@
       const d = rec[i];
       if (!(d.v1m > 0 && d.v3m > 0 && d.i1m > 0 && d.i3m > 0) || (include && !include(i))) continue;
       const p = computeRecord(d, cfg, 1);
-      if (i < startIdx) add(sets.pre, i, p);
-      else { add(sets.raw, i, p); add(sets.fix, i, cor[i] === d ? p : computeRecord(cor[i], cfg, 1)); }
+      if (i < startIdx) add(sets.pre, i, p, d);
+      else { add(sets.raw, i, p, d); add(sets.fix, i, cor[i] === d ? p : computeRecord(cor[i], cfg, 1), cor[i]); }
     }
     for (const k of Object.keys(sets)) sets[k].days = sets[k].days.size;
     return Object.assign({ startIdx }, sets);
+  }
+
+  // PF รายวันของ element R/B แบบถ่วงน้ำหนัก ΣP/ΣS (แถวที่แรงดันหรือกระแสเป็น 0 ไม่นับ ; วันที่ไม่มีแถวนับจะไม่อยู่ในผลลัพธ์)
+  //   raw = ค่าที่บันทึกของทุกแถวในวันนั้น ; fix = เฉพาะวันที่มีแถวหลังจุดพัง (i >= startIdx) ใช้ค่าที่แก้แล้วกับแถวหลังจุดพัง ไม่งั้นเป็น null
+  function pfDaily(ds, rec, cor, startIdx, include, cfg) {
+    cfg = cfg || PRESETS.orig;
+    const mk = () => ({ RP: 0, RS: 0, BP: 0, BS: 0 });
+    const add = (a, p) => { a.RP += p.R.P; a.RS += p.R.S; a.BP += p.B.P; a.BS += p.B.S; };
+    const days = new Map();
+    for (let i = 0; i < ds.n; i++) {
+      const d = rec[i];
+      if (!(d.v1m > 0 && d.v3m > 0 && d.i1m > 0 && d.i3m > 0) || (include && !include(i))) continue;
+      let o = days.get(ds.dayKey[i]);
+      if (!o) { o = { key: ds.dayKey[i], n: 0, post: false, raw: mk(), fix: mk() }; days.set(o.key, o); }
+      const p = computeRecord(d, cfg, 1);
+      o.n++; add(o.raw, p);
+      if (i >= startIdx) { o.post = true; add(o.fix, cor[i] === d ? p : computeRecord(cor[i], cfg, 1)); } else add(o.fix, p);
+    }
+    const pf = a => ({ R: a.RS ? a.RP / a.RS : NaN, B: a.BS ? a.BP / a.BS : NaN });
+    return [...days.values()].map(o => ({ key: o.key, n: o.n, raw: pf(o.raw), fix: o.post ? pf(o.fix) : null }));
+  }
+
+  // มุมระหว่าง V กับ I ของ element (ผลจาก computeRole) สำหรับแสดงบนภาพ ; null = แรงดันหรือกระแสเป็น 0 (ไม่วาด)
+  //   theta = มุมที่ใช้คำนวณ P/Q (+ = I ล้าหลัง V) ; meas = มุมตามลูกศร I ที่วัดจริง ; differ = ต่างกันเกิน 10°
+  function elementAngle(r) {
+    if (!(r.Vm > 0 && r.Im > 0)) return null;
+    const theta = wrap180(r.Va - r.Ia), meas = wrap180(r.Va - r.Iad);
+    return { theta, meas, pf: r.pf, sense: theta < 0 ? 'lead' : 'lag', negP: r.P < 0, differ: Math.abs(wrap180(theta - meas)) > 10 };
   }
 
   // pfByPhase ด้วยสูตร lag ที่กำหนด (est = 'pfavg' | 'angle') โดยไม่แตะ ds ; ใช้วาดกราฟทั้งสองสูตรพร้อมกัน
@@ -606,7 +636,7 @@
   return {
     FIELDS, CLASS, CLASS_NAME, DEFAULT_CORR, PRESETS,
     norm360, wrap180, vecang, parseTime, fmtMin, fmtDay,
-    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, pfByPhaseEst, detectK,
+    mapColumns, findHeaderRow, buildDataset, prepare, lagFromPF, pfUsable, estimatorCheck, pfCompare, pfByPhase, pfByPhaseEst, pfDaily, elementAngle, detectK,
     HOLIDAYS, HOLIDAY_YEARS, isHoliday, dayFilter, uncoveredHolidayYears,
     classify, healthyStats, fixMask, fixVoltage, recordedSources, correctedSources,
     computeRole, computeRecord, aggregate, netKwh, netKvarh, runs,

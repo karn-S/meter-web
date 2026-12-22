@@ -151,6 +151,7 @@
         </div>
       </div>
       <div class="field"><label>หมุนกรอบอ้างอิง (deg)</label><input type="number" id="globalRotate" value="0" step="15"></div>
+      <label class="check"><input type="checkbox" id="showPfAngle" checked> แสดงมุม PF</label>
       <div class="timelabel" id="timeLabel">--</div>
     </div>
 
@@ -215,6 +216,12 @@
       </div>
     </div>
 
+    <div class="card" id="triCard">
+      <h2>สามเหลี่ยมกำลังต่อ element <span class="tag hyp">แถวที่เลือกอยู่ด้านบน</span></h2>
+      <p style="margin-top:0">แนวนอน = P (kW), แนวตั้ง = Q (kVAR ; ขึ้น = lag, ลง = lead), ด้านเฉียง = S (kVA) ; มุมที่จุดเริ่มคือ θ และ PF = P/S ; ทุกรูปใช้สเกลเดียวกัน · ก่อนแก้ = ค่าที่บันทึก (ภาพ 1.1) , หลังแก้ = ภาพ 1.2</p>
+      <div class="trigrid" id="triGrid"></div>
+    </div>
+
     <div class="card" id="exCard">
       <h2>การแก้ Y-open ทีละขั้น <span class="tag hyp">แถวที่เลือกอยู่ด้านบน</span></h2>
       <p style="margin-top:0">วาดจากแถวเวลาที่เลือกในสไลเดอร์ (ทุกภาพอยู่ในกรอบของมิเตอร์ที่ U1′ = 0°) ; สีเดียวกับแผง vector: ขาว = Vry (U1), ส้ม = Vby (U3), แดง = Ir, เขียว = Ib, เทา = Vrb ; ทิศกระแสคือทิศที่ใช้คำนวณ (lag จาก PF + ควอดแรนต์) ; ภาพอธิบายเฉพาะการแก้แรงดัน ไม่รวมสมมติฐานการต่อสาย</p>
@@ -264,6 +271,12 @@
         <span id="pfpNote"></span>
         <button id="pfpCsv" class="small">ดาวน์โหลด CSV</button>
       </div>
+      <div class="rangerow" id="pfpRefRow">
+        <span>อ้างอิงตั้งแต่</span><input type="date" id="pfpRefFrom">
+        <span>ถึง</span><input type="date" id="pfpRefTo">
+        <button id="pfpRefClear" class="small">ใช้ทั้งหมดก่อนพัง</button>
+        <span id="pfpRefNote"></span>
+      </div>
       <div class="rangerow" id="pfpDayRow">
         <span>วันที่นับ:</span>
         <label><input type="radio" name="pfpDay" value="all" checked> ทั้งหมด</label>
@@ -276,6 +289,15 @@
         <span id="pfpWiringNote"></span>
       </div>
       <div class="scroll" style="max-height:none"><table class="grid" id="pfpTable"></table></div>
+      <div class="rangerow" style="margin-top:10px">
+        <button id="pfpReport" class="small">คัดลอกข้อความรายงาน</button>
+        <span id="pfpReportNote"></span>
+      </div>
+      <textarea id="pfpReportText" rows="7" readonly hidden></textarea>
+
+      <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">แนวโน้ม PF รายวัน (ถ่วงน้ำหนัก ΣP/ΣS) — เส้นทึบ = ค่าที่บันทึก, เส้นประ = หลังจุดพังแก้แล้ว, เส้นแนวตั้ง = เวลาที่เริ่มพัง ; ทุกวันในไฟล์ (ไม่ขึ้นกับช่วงอ้างอิง) ; คลิกวันเพื่อให้ภาพเวกเตอร์ด้านบนไปวันนั้น</p>
+      <canvas id="pfpTrend" height="90"></canvas>
+      <div class="hint" id="pfpTrendNote"></div>
       <p style="margin:14px 0 4px; font-size:11.5px; color:var(--muted);">กราฟรายชั่วโมงแสดง 2 สูตรพร้อมกัน (ไม่ขึ้นกับสูตร lag ที่เลือก) ; ตารางด้านบน/ตารางรายชั่วโมง/CSV ใช้สูตรที่เลือก</p>
       <div class="chartgrid" id="pfpGridAvg">
         <div><p style="margin:0 0 4px; font-size:11px;"><b id="pfpTitleR1">R element (PF1) — PF_avg ขนาด + ควอดแรนต์จากมุม (ค่าเริ่มต้น)</b></p><canvas id="pfpChartR" height="90"></canvas></div>
