@@ -1,6 +1,6 @@
 /* The electrical view is derived from the user's wires, never from their colors or coordinates. */
 (function(root){
-const defaults={contactR:0.001,cableR:0.1,looseR:20,bondR:0.001,iBurdenR:0.02,iBurdenB:0.02,vBurdenR:1000000,vBurdenB:1000000,ptWinding:0.05,ctExcR:1000000,ctExcX:0,earthR:10,earthPoleCT:false,earthPolePT:false,earthMeterCT:true,earthMeterPT:true,earthCabinet:true,earthE:false};
+const defaults={contactR:0.001,cableR:0.1,looseR:20,bondR:0.001,iBurdenR:0.02,iBurdenB:0.02,vBurdenR:1000000,vBurdenB:1000000,ptWinding:0.05,ctExcR:1000000,ctExcX:0,earthR:10,earthPoleCT:false,earthPolePT:false,earthMeterCT:false,earthMeterPT:false,earthCabinet:true,earthE:false};
 const pins=['ctr.X1','ctr.X2','ctb.X1','ctb.X2','ptr.X1','ptr.X2','ptb.X1','ptb.X2'];
 const terminals=[15,16,17,19,21,22,23];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
