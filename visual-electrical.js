@@ -1,6 +1,6 @@
 /* The electrical view is derived from the user's wires, never from their colors or coordinates. */
 (function(root){
-const defaults={contactR:0.001,cableR:0.1,looseR:20,bondR:0.001,iBurdenR:0.02,iBurdenB:0.02,vBurdenR:1000000,vBurdenB:1000000,ptWinding:0.05,ctExcR:1000000,ctExcX:0,earthR:10,earthPoleCT:true,earthPolePT:true,earthMeterCT:true,earthMeterPT:true,earthCabinet:true,earthE:false};
+const defaults={contactR:0.001,cableR:0.1,looseR:20,bondR:0.001,iBurdenR:0.02,iBurdenB:0.02,vBurdenR:1000000,vBurdenB:1000000,ptWinding:0.05,ctExcR:1000000,ctExcX:0,earthR:10,earthPoleCT:false,earthPolePT:false,earthMeterCT:true,earthMeterPT:true,earthCabinet:true,earthE:false};
 const pins=['ctr.X1','ctr.X2','ctb.X1','ctb.X2','ptr.X1','ptr.X2','ptb.X1','ptb.X2'];
 const terminals=[15,16,17,19,21,22,23];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -61,6 +61,12 @@ function fromWires(wires,settings={},faults={}){
  for(const [id,ends]of Object.entries(standard)){const w=wires.find(w=>w.id===id);if(!w)labels.push('ไม่มีสาย '+id);else if(w.a.node!==ends[0]||w.b.node!==ends[1]||Object.values(w.states).some(v=>v!=='normal')||(w.resistanceScale??1)!==1)labels.push('แก้สาย '+w.name);}
  for(const w of wires)if(!standard[w.id])labels.push('สายเพิ่ม/แยก '+w.name);
  return {version:2,nodes:Object.values(nodes),branches,settings:s,faults:labels};
+}
+// Where can terminal 19 get back to a PT common (X2)? By copper only, only through earth, or nowhere.
+function commonPT(graph){
+ const reach=kinds=>{const seen=new Set(['m.19']),queue=['m.19'];while(queue.length){const k=queue.pop();for(const e of graph.branches){if(!e.conducting||!kinds.includes(e.kind))continue;const j=e.a===k?e.b:e.b===k?e.a:null;if(j&&!seen.has(j)){seen.add(j);queue.push(j);}}}return seen.has('coil:ptr.X2')||seen.has('coil:ptb.X2');};
+ const copper=['wire','contact','bypass'];
+ return reach(copper)?'wired':reach([...copper,'earth'])?'earth':'floating';
 }
 function resistanceText(r){return r>=1000000?(r/1000000).toLocaleString('en-US',{maximumFractionDigits:6})+' MΩ':r>=1000?(r/1000).toLocaleString('en-US',{maximumFractionDigits:6})+' kΩ':r.toLocaleString('en-US',{maximumFractionDigits:6})+' Ω';}
 function currentText(z,phase=false){
@@ -185,5 +191,5 @@ function schematic(graph,selected=null,view='connected',interactive=false){
  return {markup:h.join(''),width:1320,height,wiringHeight:baseHeight,positions,routes};
 }
 function svg(graph,selected=null,view='connected'){const d=schematic(graph,selected,view);return `<svg class="electrical-schematic" xmlns="http://www.w3.org/2000/svg" width="${d.width}" height="${d.height}" viewBox="0 0 ${d.width} ${d.height}" role="img" aria-label="วงจรไฟฟ้าจากสายที่ผู้ใช้ต่อ"><desc>${esc(JSON.stringify(graph))}</desc>${d.markup}</svg>`;}
-const api={fromWires,schematic,svg,defaults,currentText};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.VisualElectrical=api;
+const api={fromWires,schematic,svg,defaults,currentText,commonPT};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.VisualElectrical=api;
 })(globalThis);

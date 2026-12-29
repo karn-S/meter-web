@@ -59,11 +59,11 @@ select{font:inherit;color:#354843;background:#fff;border:1px solid #d5dcd5;borde
  <circle cx="1068" cy="227" r="12" fill="#61715b"/><circle cx="1068" cy="227" r="7" fill="#89947d"/>
  <rect x="766" y="310" width="367" height="105" rx="6" fill="url(#plastic)" stroke="#1a241d"/>
  <g aria-label="จุดกราวด์ที่ตู้มิเตอร์"><rect x="1077" y="492" width="66" height="54" rx="5" fill="#d8e9cf" stroke="#60794e"/><path d="M1110 535v21m-18 0h36m-30 7h24m-18 7h12" fill="none" stroke="#527346" stroke-width="2"/><text x="1110" y="588" text-anchor="middle" style="font-size:12px;fill:#426637">PE · ตู้มิเตอร์</text></g>
- <g id="wires"></g><g id="terminals"></g><g id="sockets"></g><g id="endpoints"></g><g id="wire-current-badge" aria-live="polite"></g>
+ <g id="wires"></g><g id="earth-points"></g><g id="terminals"></g><g id="sockets"></g><g id="endpoints"></g><g id="wire-current-badge" aria-live="polite"></g>
  <text x="935" y="754" text-anchor="middle" class="small">ขั้วรับสาย: 15 · 16 · 17 · 19 · 21 · 22 · 23</text>
  <text x="35" y="727" class="small">ท่อดำแสดงเส้นทาง • เปิดให้เห็นสายภายใน • จุดตัดกันของเส้นไม่ใช่จุดเชื่อม</text>
  </svg></div>
- <aside class="meter-vectors" aria-labelledby="meter-vectors-title"><h2 id="meter-vectors-title">เวกเตอร์หลัง CT / PT</h2><p>ค่าจริงที่ขั้วมิเตอร์ · ก่อนคูณอัตราทด</p><div id="meter-vectors"></div><p class="meter-vector-note">กราฟเดียว · แยกสเกล V / A<br>เส้นเข้ม = การต่อปัจจุบัน · เส้นจาง = ต่อปกติ<br>IY ลูกศรประสีดำ · −(IR + IB) เป็นค่าอนุมาน</p></aside>
+ <aside class="meter-vectors" aria-labelledby="meter-vectors-title"><h2 id="meter-vectors-title">เวกเตอร์หลัง CT / PT</h2><p>ค่าจริงที่ขั้วมิเตอร์ · ก่อนคูณอัตราทด</p><p id="common-pt-note" role="status" aria-live="polite" style="color:#865521;background:#fbf0d9;padding:6px 8px;border-radius:5px;font-weight:bold" hidden></p><label>มุม 0° อิง <select id="vector-reference"><option value="meter">ที่มิเตอร์เห็น (U 16−19)</option><option value="source">แหล่งจ่าย (U RY)</option></select></label><div id="meter-vectors"></div><p class="meter-vector-note">กราฟเดียว · แยกสเกล V / A<br>เส้นเข้ม = การต่อปัจจุบัน · เส้นจาง = ต่อปกติ<br>IY ลูกศรประสีดำ · −(IR + IB) เป็นค่าอนุมาน</p></aside>
  </div>
  <section class="wire-current-panel" aria-labelledby="wire-current-title"><h2 id="wire-current-title">กระแสทุกสาย</h2><p>ค่าคำนวณ AC RMS หลัง CT / PT · กดรายการเพื่อไฮไลต์สายในภาพและวงจร<br>มุมเฟสอ้างอิงกระแส A→B ของแต่ละสาย · AC ไหลสลับทิศ · สายที่ตัดแสดงแยกแต่ละช่วง · 0 A รวมค่าที่ต่ำกว่า 0.1 µA</p><div id="wire-currents" class="wire-current-list"></div></section>
  <div class="scene-note"><span><i class="dot"></i><span id="status" role="status" aria-live="polite">ต่อปกติ · เลือกสายเพื่อเริ่มสำรวจ</span></span><span>ผังและผลคำนวณอัปเดตหลังปล่อยสาย</span></div>
